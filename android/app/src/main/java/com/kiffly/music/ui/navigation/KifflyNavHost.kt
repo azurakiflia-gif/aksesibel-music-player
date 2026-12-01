@@ -1,0 +1,557 @@
+package com.kiffly.music.ui.navigation
+
+import android.view.View
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
+import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.navArgument
+import com.kiffly.music.ui.components.AddToPlaylistDialog
+import com.kiffly.music.ui.components.BottomNavBar
+import com.kiffly.music.ui.components.DownloadOptionDialog
+import com.kiffly.music.ui.components.MiniPlayer
+import com.kiffly.music.ui.screens.channel.ChannelScreen
+import com.kiffly.music.ui.screens.downloadmanager.DownloadManagerScreen
+import com.kiffly.music.ui.screens.downloads.DownloadsScreen
+import com.kiffly.music.ui.screens.history.HistoryScreen
+import com.kiffly.music.ui.screens.home.HomeScreen
+import com.kiffly.music.ui.screens.localmusic.LocalMusicScreen
+import com.kiffly.music.ui.screens.nowplaying.NowPlayingScreen
+import com.kiffly.music.ui.screens.playlist.PlaylistDetailScreen
+import com.kiffly.music.ui.screens.playlist.PlaylistScreen
+import com.kiffly.music.ui.screens.search.SearchScreen
+import com.kiffly.music.ui.screens.settings.SettingsScreen
+import com.kiffly.music.ui.screens.splash.SplashScreen
+import com.kiffly.music.ui.theme.CyanAccent
+import com.kiffly.music.ui.theme.DarkBackground
+import com.kiffly.music.ui.theme.DarkSurfaceElevated
+import com.kiffly.music.ui.theme.PrimaryPurple
+import com.kiffly.music.ui.theme.TextPrimary
+import com.kiffly.music.ui.theme.TextSecondary
+import com.kiffly.music.ui.viewmodel.AppUpdateUiState
+import com.kiffly.music.ui.viewmodel.DownloadViewModel
+import com.kiffly.music.ui.viewmodel.MusicViewModel
+import com.kiffly.music.ui.viewmodel.SettingsViewModel
+
+@Composable
+fun KifflyNavHost(
+    navController: NavHostController,
+    musicViewModel: MusicViewModel,
+    downloadViewModel: DownloadViewModel,
+    settingsViewModel: SettingsViewModel
+) {
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
+
+    val currentSong by musicViewModel.currentSong.collectAsState()
+    val isPlaying by musicViewModel.isPlaying.collectAsState()
+    val currentPosMs by musicViewModel.currentPositionMs.collectAsState()
+    val durationMs by musicViewModel.durationMs.collectAsState()
+    val isAudioOnlyMode by musicViewModel.isAudioOnlyMode.collectAsState()
+    val videoOverlayBounds by musicViewModel.videoOverlayBounds.collectAsState()
+
+    val songToDownload by musicViewModel.selectedSongForDownload.collectAsState()
+    val videoInfo by musicViewModel.videoInfo.collectAsState()
+    val isLoadingVideoInfo by musicViewModel.isLoadingVideoInfo.collectAsState()
+
+    val songForPlaylist by musicViewModel.selectedSongForPlaylist.collectAsState()
+    val playlists by musicViewModel.playlists.collectAsState()
+    val updateState by settingsViewModel.updateState.collectAsState()
+
+    LaunchedEffect(Unit) {
+        settingsViewModel.checkForUpdates(silent = true)
+    }
+
+    val showBottomBar = currentRoute in listOf(
+        Screen.Home.route,
+        Screen.Playlists.route,
+        Screen.LocalMusic.route,
+        Screen.Downloads.route,
+        Screen.Settings.route
+    )
+
+    val showMiniPlayer = showBottomBar && currentSong != null
+    val context = LocalContext.current
+    val hasUpdateDialog = updateState is AppUpdateUiState.Available ||
+        updateState is AppUpdateUiState.Downloading ||
+        updateState is AppUpdateUiState.PermissionRequired ||
+        updateState is AppUpdateUiState.ReadyToInstall ||
+        (updateState as? AppUpdateUiState.Error)?.showDialog == true
+    val hasGlobalOverlay = songToDownload != null || songForPlaylist != null || hasUpdateDialog
+
+    LaunchedEffect(currentRoute, hasGlobalOverlay, isAudioOnlyMode) {
+        musicViewModel.playbackManager.notifyUiTransition()
+    }
+
+    // Global Download Option Dialog
+    if (songToDownload != null) {
+        DownloadOptionDialog(
+            song = songToDownload!!,
+            videoInfo = videoInfo,
+            isLoadingInfo = isLoadingVideoInfo,
+            onDismiss = { musicViewModel.closeDownloadDialog() },
+            onConfirmDownload = { mediaType, format, quality ->
+                val targetSong = songToDownload!!
+                Toast.makeText(
+                    context,
+                    "Mengunduh (${format.uppercase()} • $quality): ${targetSong.title}...",
+                    Toast.LENGTH_SHORT
+                ).show()
+                downloadViewModel.startDownload(targetSong, mediaType, quality, format) { success, msg ->
+                    if (success) {
+                        navController.navigate(Screen.DownloadManager.route)
+                    } else {
+                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    }
+                }
+                musicViewModel.closeDownloadDialog()
+            }
+        )
+    }
+
+    // Global Add To Playlist Dialog
+    if (songForPlaylist != null) {
+        AddToPlaylistDialog(
+            song = songForPlaylist!!,
+            playlists = playlists,
+            onDismiss = { musicViewModel.closeAddToPlaylistDialog() },
+            onPlaylistSelected = { playlistId ->
+                val targetPlaylist = playlists.find { it.id == playlistId }
+                musicViewModel.addSongToPlaylist(playlistId, songForPlaylist!!)
+                Toast.makeText(
+                    context,
+                    "\"${songForPlaylist!!.title}\" ditambahkan ke playlist ${targetPlaylist?.name ?: ""}".trim(),
+                    Toast.LENGTH_SHORT
+                ).show()
+                musicViewModel.closeAddToPlaylistDialog()
+            },
+            onCreateNewPlaylist = { name ->
+                musicViewModel.createPlaylist(name)
+                Toast.makeText(context, "Playlist \"$name\" dibuat", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    // Global App Update Dialog
+    if (hasUpdateDialog) {
+        when (val state = updateState) {
+            is AppUpdateUiState.Available -> {
+                val sizeMb = if (state.info.sizeBytes > 0L) {
+                    String.format(" (%.1f MB)", state.info.sizeBytes / (1024.0 * 1024.0))
+                } else ""
+                AlertDialog(
+                    onDismissRequest = { settingsViewModel.dismissUpdateDialog() },
+                    containerColor = DarkSurfaceElevated,
+                    title = {
+                        Text(
+                            text = "Pembaruan Tersedia",
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    text = {
+                        Column {
+                            Text(
+                                text = "Versi baru v${state.info.versionName}$sizeMb siap dipasang.",
+                                color = CyanAccent,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (state.info.releaseNotes.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = state.info.releaseNotes.take(350),
+                                    color = TextSecondary,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = { settingsViewModel.downloadAndInstallUpdate(state.info) },
+                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryPurple)
+                        ) {
+                            Text("Unduh & Pasang", color = TextPrimary)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { settingsViewModel.dismissUpdateDialog() }) {
+                            Text("Nanti", color = TextSecondary)
+                        }
+                    }
+                )
+            }
+            is AppUpdateUiState.Downloading -> {
+                AlertDialog(
+                    onDismissRequest = {},
+                    containerColor = DarkSurfaceElevated,
+                    title = {
+                        Text(
+                            text = "Mengunduh Pembaruan",
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    text = {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                text = "Mengunduh v${state.info.versionName}: ${state.progressPercent}%",
+                                color = TextSecondary,
+                                fontSize = 13.sp
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            LinearProgressIndicator(
+                                progress = { (state.progressPercent / 100f).coerceIn(0f, 1f) },
+                                color = CyanAccent,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    },
+                    confirmButton = {}
+                )
+            }
+            is AppUpdateUiState.PermissionRequired -> {
+                AlertDialog(
+                    onDismissRequest = { settingsViewModel.dismissUpdateDialog() },
+                    containerColor = DarkSurfaceElevated,
+                    title = {
+                        Text(
+                            text = "Izin Pemasangan Diperlukan",
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = "Aktifkan izin \"Izinkan dari sumber ini\" agar aplikasi bisa memasang pembaruan v${state.info.versionName}.",
+                            color = TextSecondary,
+                            fontSize = 13.sp
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = { settingsViewModel.openInstallPermissionSettings() },
+                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryPurple)
+                        ) {
+                            Text("Buka Pengaturan", color = TextPrimary)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { settingsViewModel.retryInstallPendingApk() }) {
+                            Text("Lanjutkan Pasang", color = CyanAccent)
+                        }
+                    }
+                )
+            }
+            is AppUpdateUiState.ReadyToInstall -> {
+                AlertDialog(
+                    onDismissRequest = { settingsViewModel.dismissUpdateDialog() },
+                    containerColor = DarkSurfaceElevated,
+                    title = {
+                        Text(
+                            text = "Pembaruan Siap Dipasang",
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = "File APK v${state.info.versionName} sudah siap. Ketuk Pasang Sekarang untuk melanjutkan.",
+                            color = TextSecondary,
+                            fontSize = 13.sp
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = { settingsViewModel.retryInstallPendingApk() },
+                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryPurple)
+                        ) {
+                            Text("Pasang Sekarang", color = TextPrimary)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { settingsViewModel.dismissUpdateDialog() }) {
+                            Text("Tutup", color = TextSecondary)
+                        }
+                    }
+                )
+            }
+            is AppUpdateUiState.Error -> {
+                AlertDialog(
+                    onDismissRequest = { settingsViewModel.dismissUpdateDialog() },
+                    containerColor = DarkSurfaceElevated,
+                    title = {
+                        Text(
+                            text = "Pembaruan Gagal",
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = state.message,
+                            color = TextSecondary,
+                            fontSize = 13.sp
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { settingsViewModel.dismissUpdateDialog() }) {
+                            Text("Tutup", color = CyanAccent)
+                        }
+                    }
+                )
+            }
+            else -> Unit
+        }
+    }
+
+    Scaffold(
+        containerColor = DarkBackground,
+        bottomBar = {
+            if (showBottomBar) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(DarkBackground)
+                ) {
+                    if (showMiniPlayer) {
+                        MiniPlayer(
+                            currentSong = currentSong,
+                            isPlaying = isPlaying,
+                            currentPositionMs = currentPosMs,
+                            durationMs = durationMs,
+                            onPlayPauseClick = { if (!hasGlobalOverlay) musicViewModel.togglePlayPause() },
+                            onNextClick = { musicViewModel.next() },
+                            onExpandClick = { navController.navigate(Screen.NowPlaying.route) }
+                        )
+                    }
+                    BottomNavBar(
+                        currentRoute = currentRoute,
+                        onNavigate = { route ->
+                            navController.navigate(route) {
+                                popUpTo(Screen.Home.route) {
+                                    saveState = true
+                                }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    ) { paddingValues ->
+        val density = LocalDensity.current
+        var containerRootPos by remember { mutableStateOf(IntOffset.Zero) }
+        val activeOnlineYouTube = currentSong != null &&
+            !currentSong!!.isDownloaded &&
+            !currentSong!!.id.startsWith("local_")
+        val showVideoOverlay = currentRoute == Screen.NowPlaying.route &&
+            activeOnlineYouTube &&
+            !isAudioOnlyMode &&
+            videoOverlayBounds != null &&
+            songToDownload == null &&
+            songForPlaylist == null
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+                .onGloballyPositioned { coords ->
+                    val pos = coords.positionInRoot()
+                    containerRootPos = IntOffset(pos.x.toInt(), pos.y.toInt())
+                }
+        ) {
+            val playerBoxModifier = if (showVideoOverlay) {
+                val bounds = videoOverlayBounds!!
+                val widthDp = with(density) { bounds.widthPx.toDp() }
+                val heightDp = with(density) { bounds.heightPx.toDp() }
+                Modifier
+                    .offset {
+                        IntOffset(
+                            bounds.xPx - containerRootPos.x,
+                            bounds.yPx - containerRootPos.y
+                        )
+                    }
+                    .size(width = widthDp, height = heightDp)
+                    .zIndex(2f)
+                    .clip(RoundedCornerShape(24.dp))
+                    .alpha(1f)
+            } else {
+                Modifier
+                    .size(1.dp)
+                    .zIndex(-1f)
+                    .alpha(0.001f)
+            }
+
+            // Global persistent YouTube player attached to Activity window;
+            // suppressed from TalkBack so native Compose controls stay quiet until navigated.
+            Box(modifier = playerBoxModifier) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        musicViewModel.playbackManager.getOrCreatePlayerView(ctx).apply {
+                            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                        }
+                    },
+                    update = { view ->
+                        view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                    }
+                )
+            }
+
+            NavHost(
+                navController = navController,
+                startDestination = Screen.Splash.route,
+                modifier = Modifier.fillMaxSize()
+            ) {
+            composable(Screen.Splash.route) {
+                SplashScreen(
+                    onSplashFinished = {
+                        navController.navigate(Screen.Home.route) {
+                            popUpTo(Screen.Splash.route) { inclusive = true }
+                        }
+                    }
+                )
+            }
+
+            composable(Screen.Home.route) {
+                HomeScreen(
+                    viewModel = musicViewModel,
+                    onNavigate = { route -> navController.navigate(route) }
+                )
+            }
+
+            composable(Screen.Search.route) {
+                SearchScreen(
+                    viewModel = musicViewModel,
+                    onNavigate = { route -> navController.navigate(route) }
+                )
+            }
+
+            composable(Screen.LocalMusic.route) {
+                LocalMusicScreen(
+                    viewModel = musicViewModel,
+                    onNavigate = { route -> navController.navigate(route) }
+                )
+            }
+
+            composable(Screen.Playlists.route) {
+                PlaylistScreen(
+                    viewModel = musicViewModel,
+                    onNavigate = { route -> navController.navigate(route) }
+                )
+            }
+
+            composable(
+                route = Screen.PlaylistDetail.route,
+                arguments = listOf(
+                    navArgument("playlistId") { type = NavType.LongType },
+                    navArgument("playlistName") { type = NavType.StringType }
+                )
+            ) { backStackEntry ->
+                val playlistId = backStackEntry.arguments?.getLong("playlistId") ?: 0L
+                val playlistName = backStackEntry.arguments?.getString("playlistName") ?: "Playlist"
+                PlaylistDetailScreen(
+                    playlistId = playlistId,
+                    playlistName = playlistName,
+                    viewModel = musicViewModel,
+                    onBack = { navController.popBackStack() },
+                    onNavigate = { route -> navController.navigate(route) }
+                )
+            }
+
+            composable(Screen.Downloads.route) {
+                DownloadsScreen(
+                    viewModel = downloadViewModel,
+                    onNavigate = { route -> navController.navigate(route) }
+                )
+            }
+
+            composable(Screen.DownloadManager.route) {
+                DownloadManagerScreen(
+                    viewModel = downloadViewModel,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            composable(Screen.History.route) {
+                HistoryScreen(
+                    viewModel = musicViewModel,
+                    onBack = { navController.popBackStack() },
+                    onNavigate = { route -> navController.navigate(route) }
+                )
+            }
+
+            composable(Screen.Channel.route) {
+                ChannelScreen(
+                    viewModel = musicViewModel,
+                    onBack = { navController.popBackStack() },
+                    onNavigate = { route -> navController.navigate(route) }
+                )
+            }
+
+            composable(Screen.Settings.route) {
+                SettingsScreen(
+                    viewModel = settingsViewModel
+                )
+            }
+
+            composable(Screen.NowPlaying.route) {
+                NowPlayingScreen(
+                    viewModel = musicViewModel,
+                    onCollapse = { navController.popBackStack() },
+                    isExternalOverlayOpen = hasGlobalOverlay,
+                    onOpenChannel = { song ->
+                        musicViewModel.openChannel(song)
+                        navController.navigate(Screen.Channel.route)
+                    }
+                )
+            }
+        }
+    }
+}
+}

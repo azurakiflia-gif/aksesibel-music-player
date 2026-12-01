@@ -1,0 +1,559 @@
+package com.kiffly.music.ui.screens.home
+
+import android.app.Activity
+import android.content.Intent
+import android.speech.RecognizerIntent
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.kiffly.music.ui.components.SongItemRow
+import com.kiffly.music.ui.navigation.Screen
+import com.kiffly.music.ui.theme.CyanAccent
+import com.kiffly.music.ui.theme.DarkBackground
+import com.kiffly.music.ui.theme.DarkSurfaceElevated
+import com.kiffly.music.ui.theme.PrimaryPurple
+import com.kiffly.music.ui.theme.TextMuted
+import com.kiffly.music.ui.theme.TextPrimary
+import com.kiffly.music.ui.theme.TextSecondary
+import com.kiffly.music.ui.viewmodel.MusicViewModel
+import java.util.Calendar
+
+@Composable
+fun HomeScreen(
+    viewModel: MusicViewModel,
+    onNavigate: (String) -> Unit
+) {
+    val recommendations by viewModel.recommendations.collectAsState()
+    val isLoadingRecs by viewModel.isLoadingRecommendations.collectAsState()
+    val isLoadingMoreRecs by viewModel.isLoadingMoreRecommendations.collectAsState()
+    val history by viewModel.history.collectAsState()
+    val currentSong by viewModel.currentSong.collectAsState()
+
+    val searchQuery by viewModel.searchQuery.collectAsState()
+    val lastSearchedQuery by viewModel.lastSearchedQuery.collectAsState()
+    val searchResults by viewModel.searchResults.collectAsState()
+    val isSearching by viewModel.isSearching.collectAsState()
+    val searchError by viewModel.searchError.collectAsState()
+
+    val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val listState = rememberLazyListState()
+
+    val showSearchSection = isSearching || searchError != null || searchResults.isNotEmpty()
+
+    // Automatically load fresh recommendations when scrolled to the bottom of HomeScreen
+    LaunchedEffect(listState, showSearchSection, recommendations.size) {
+        if (!showSearchSection && recommendations.isNotEmpty()) {
+            snapshotFlow {
+                val layout = listState.layoutInfo
+                val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: 0
+                lastVisible to layout.totalItemsCount
+            }.collect { (lastVisible, total) ->
+                if (total > 0 && lastVisible >= total - 2) {
+                    viewModel.loadMoreRecommendations()
+                }
+            }
+        }
+    }
+
+    val voiceSearchLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spokenMatches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            val spokenQuery = spokenMatches?.firstOrNull()
+            if (!spokenQuery.isNullOrBlank()) {
+                viewModel.performSearch(spokenQuery)
+            }
+        }
+    }
+
+    val launchVoiceSearch = {
+        try {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID")
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "Ucapkan judul lagu atau penyanyi...")
+            }
+            voiceSearchLauncher.launch(intent)
+        } catch (_: Exception) {
+            Toast.makeText(context, "Layanan penelusuran suara tidak tersedia di perangkat ini", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val greeting = when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
+        in 0..10 -> "Selamat Pagi"
+        in 11..14 -> "Selamat Siang"
+        in 15..18 -> "Selamat Sore"
+        else -> "Selamat Malam"
+    }
+
+    LazyColumn(
+        state = listState,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DarkBackground)
+            .padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(top = 16.dp, bottom = 90.dp)
+    ) {
+        // App Title, Greeting Header & Integrated Search Box (no genre chips underneath)
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = greeting,
+                        fontSize = 13.sp,
+                        color = CyanAccent,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Aksesibel Music Player",
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        modifier = Modifier.semantics { heading() }
+                    )
+                }
+
+                IconButton(
+                    onClick = { onNavigate(Screen.Downloads.route) },
+                    modifier = Modifier.semantics {
+                        contentDescription = "Unduhan"
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Download,
+                        contentDescription = null,
+                        tint = CyanAccent
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Kotak Pencarian di Beranda (teks otomatis terhapus bersih setelah musik ditemukan)
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { viewModel.onSearchQueryChanged(it) },
+                placeholder = { Text("Cari lagu atau artis", color = TextMuted) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = null,
+                        tint = TextSecondary
+                    )
+                },
+                trailingIcon = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { viewModel.onSearchQueryChanged("") },
+                                modifier = Modifier.semantics {
+                                    contentDescription = "Hapus"
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = null,
+                                    tint = TextSecondary
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = launchVoiceSearch,
+                            modifier = Modifier.semantics {
+                                contentDescription = "Pencarian suara"
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Mic,
+                                contentDescription = null,
+                                tint = CyanAccent
+                            )
+                        }
+                    }
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(
+                    onSearch = {
+                        viewModel.submitSearch()
+                        focusManager.clearFocus()
+                    }
+                ),
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = DarkSurfaceElevated,
+                    unfocusedContainerColor = DarkSurfaceElevated,
+                    focusedBorderColor = PrimaryPurple,
+                    unfocusedBorderColor = Color.Transparent,
+                    focusedTextColor = TextPrimary,
+                    unfocusedTextColor = TextPrimary
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics {
+                        contentDescription = "Cari lagu"
+                    }
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+
+        // Inline Search Results when search is active/completed
+        if (showSearchSection) {
+            if (isSearching) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(180.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator(color = PrimaryPurple)
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = "Mencari...",
+                                color = TextSecondary,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                }
+            } else if (searchError != null) {
+                item {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp)
+                    ) {
+                        Text(
+                            text = "Pencarian Gagal",
+                            color = TextPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.semantics { heading() }
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = searchError ?: "Periksa koneksi internet Anda.",
+                            color = TextMuted,
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = "Kembali ke Rekomendasi",
+                            color = CyanAccent,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clickable(role = Role.Button) { viewModel.clearSearchResults() }
+                                .semantics {
+                                    role = Role.Button
+                                    contentDescription = "Kembali ke rekomendasi"
+                                }
+                        )
+                    }
+                }
+            } else if (searchResults.isNotEmpty()) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (lastSearchedQuery.isNotBlank()) {
+                                "Hasil \"$lastSearchedQuery\" (${searchResults.size})"
+                            } else {
+                                "Hasil (${searchResults.size})"
+                            },
+                            color = TextPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .weight(1f)
+                                .semantics { heading() }
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = "Tutup",
+                                color = TextSecondary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier
+                                    .clickable(role = Role.Button) { viewModel.clearSearchResults() }
+                                    .semantics {
+                                        role = Role.Button
+                                        contentDescription = "Tutup hasil pencarian"
+                                    }
+                            )
+                            Text(
+                                text = "Putar Semua",
+                                color = PrimaryPurple,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clickable(role = Role.Button) {
+                                        viewModel.playQueue(searchResults, 0)
+                                        onNavigate(Screen.NowPlaying.route)
+                                    }
+                                    .semantics {
+                                        role = Role.Button
+                                        contentDescription = "Putar semua"
+                                    }
+                            )
+                        }
+                    }
+                }
+
+                itemsIndexed(searchResults) { index, song ->
+                    SongItemRow(
+                        song = song,
+                        isCurrentPlaying = currentSong?.id == song.id,
+                        onClick = {
+                            viewModel.playQueue(searchResults, index)
+                            if (!song.isDownloaded) {
+                                onNavigate(Screen.NowPlaying.route)
+                            }
+                        },
+                        onDownloadClick = { viewModel.openDownloadDialog(song) },
+                        onAddToPlaylistClick = { viewModel.openAddToPlaylistDialog(song) },
+                        onPlayNextClick = { viewModel.playbackManager.queueManager.addToNext(song) },
+                        onChannelClick = {
+                            viewModel.openChannel(song)
+                            onNavigate(Screen.Channel.route)
+                        }
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                }
+            }
+        } else {
+            // Recently Played Section (if any)
+            if (history.isNotEmpty()) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Baru Saja Diputar",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                            modifier = Modifier.semantics { heading() }
+                        )
+                        Text(
+                            text = "Lihat Semua",
+                            fontSize = 13.sp,
+                            color = PrimaryPurple,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable { onNavigate(Screen.History.route) }
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+
+                items(history.take(4)) { song ->
+                    SongItemRow(
+                        song = song,
+                        isCurrentPlaying = currentSong?.id == song.id,
+                        onClick = {
+                            val idx = history.indexOfFirst { it.id == song.id }
+                            if (idx >= 0) {
+                                viewModel.playQueue(history, idx)
+                            } else {
+                                viewModel.playSong(song)
+                            }
+                            if (!song.isDownloaded) {
+                                onNavigate(Screen.NowPlaying.route)
+                            }
+                        },
+                        onDownloadClick = { viewModel.openDownloadDialog(song) },
+                        onAddToPlaylistClick = { viewModel.openAddToPlaylistDialog(song) },
+                        onPlayNextClick = { viewModel.playbackManager.queueManager.addToNext(song) },
+                        onChannelClick = {
+                            viewModel.openChannel(song)
+                            onNavigate(Screen.Channel.route)
+                        }
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                }
+
+                item {
+                    Spacer(modifier = Modifier.height(20.dp))
+                }
+            }
+
+            // Recommendations Section with automatic refresh on scroll-to-bottom
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Rekomendasi Video",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        modifier = Modifier.semantics { heading() }
+                    )
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { viewModel.refreshRecommendations() },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Segarkan",
+                                tint = CyanAccent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(6.dp))
+
+                        if (recommendations.isNotEmpty()) {
+                            Text(
+                                text = "Putar Semua",
+                                fontSize = 13.sp,
+                                color = PrimaryPurple,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clickable(role = Role.Button) {
+                                        viewModel.playQueue(recommendations, 0)
+                                    }
+                                    .semantics {
+                                        role = Role.Button
+                                        contentDescription = "Putar semua"
+                                    }
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+
+            if (isLoadingRecs) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(140.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(color = PrimaryPurple)
+                    }
+                }
+            } else if (recommendations.isNotEmpty()) {
+                itemsIndexed(recommendations) { index, song ->
+                    SongItemRow(
+                        song = song,
+                        isCurrentPlaying = currentSong?.id == song.id,
+                        onClick = {
+                            viewModel.playQueue(recommendations, index)
+                            if (!song.isDownloaded) {
+                                onNavigate(Screen.NowPlaying.route)
+                            }
+                        },
+                        onDownloadClick = { viewModel.openDownloadDialog(song) },
+                        onAddToPlaylistClick = { viewModel.openAddToPlaylistDialog(song) },
+                        onPlayNextClick = { viewModel.playbackManager.queueManager.addToNext(song) },
+                        onChannelClick = {
+                            viewModel.openChannel(song)
+                            onNavigate(Screen.Channel.route)
+                        }
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                }
+
+                if (isLoadingMoreRecs) {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(
+                                color = CyanAccent,
+                                modifier = Modifier.size(26.dp),
+                                strokeWidth = 2.5.dp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

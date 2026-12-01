@@ -1,0 +1,27 @@
+# Android & Gradle build artifacts / local config
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.iml
+.idea/
+.DS_Store
+Thumbs.db
+
+# Release signing keys & compiled APKs (upload APKs to GitHub Releases instead)
+*.jks
+*.keystore
+*.apk
+
+# Legacy unused yt-dlp copy
+yt-dlp-master/
+
+# Backend secrets, test media & Python cache
+backend/.env
+backend/downloads/
+backend/app/__pycache__/
+**/__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/

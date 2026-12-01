@@ -1,0 +1,537 @@
+package com.kiffly.music.ui.viewmodel
+
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.kiffly.music.data.local.FolderCategory
+import com.kiffly.music.data.local.LocalFolder
+import com.kiffly.music.data.local.LocalMusicScanner
+import com.kiffly.music.data.local.dao.PlaylistWithCount
+import com.kiffly.music.data.local.entities.PlaylistEntity
+import com.kiffly.music.data.model.RepeatMode
+import com.kiffly.music.data.model.Song
+import com.kiffly.music.data.remote.dto.VideoDataDto
+import com.kiffly.music.data.repository.DownloadRepository
+import com.kiffly.music.data.repository.MusicRepository
+import com.kiffly.music.player.CacheState
+import com.kiffly.music.player.EqBandState
+import com.kiffly.music.player.EqPresetOption
+import com.kiffly.music.player.PlaybackManager
+import com.kiffly.music.player.PlayerSource
+import com.kiffly.music.player.QueueManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+class MusicViewModel(
+    val musicRepository: MusicRepository,
+    val downloadRepository: DownloadRepository,
+    val playbackManager: PlaybackManager,
+    val queueManager: QueueManager
+) : ViewModel() {
+
+    // Search State
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _lastSearchedQuery = MutableStateFlow("")
+    val lastSearchedQuery: StateFlow<String> = _lastSearchedQuery.asStateFlow()
+
+    private val _searchResults = MutableStateFlow<List<Song>>(emptyList())
+    val searchResults: StateFlow<List<Song>> = _searchResults.asStateFlow()
+
+    private val _isSearching = MutableStateFlow(false)
+    val isSearching: StateFlow<Boolean> = _isSearching.asStateFlow()
+
+    private val _searchError = MutableStateFlow<String?>(null)
+    val searchError: StateFlow<String?> = _searchError.asStateFlow()
+
+    // Recommendations
+    private val _recommendations = MutableStateFlow<List<Song>>(emptyList())
+    val recommendations: StateFlow<List<Song>> = _recommendations.asStateFlow()
+
+    private val _isLoadingRecommendations = MutableStateFlow(false)
+    val isLoadingRecommendations: StateFlow<Boolean> = _isLoadingRecommendations.asStateFlow()
+
+    private val _isLoadingMoreRecommendations = MutableStateFlow(false)
+    val isLoadingMoreRecommendations: StateFlow<Boolean> = _isLoadingMoreRecommendations.asStateFlow()
+
+    // Channel View State
+    private val _channelTitle = MutableStateFlow("")
+    val channelTitle: StateFlow<String> = _channelTitle.asStateFlow()
+
+    private val _channelSongs = MutableStateFlow<List<Song>>(emptyList())
+    val channelSongs: StateFlow<List<Song>> = _channelSongs.asStateFlow()
+
+    private val _isLoadingChannel = MutableStateFlow(false)
+    val isLoadingChannel: StateFlow<Boolean> = _isLoadingChannel.asStateFlow()
+
+    private val _channelError = MutableStateFlow<String?>(null)
+    val channelError: StateFlow<String?> = _channelError.asStateFlow()
+
+    // Download Dialog State
+    private val _selectedSongForDownload = MutableStateFlow<Song?>(null)
+    val selectedSongForDownload: StateFlow<Song?> = _selectedSongForDownload.asStateFlow()
+
+    private val _videoInfo = MutableStateFlow<VideoDataDto?>(null)
+    val videoInfo: StateFlow<VideoDataDto?> = _videoInfo.asStateFlow()
+
+    private val _isLoadingVideoInfo = MutableStateFlow(false)
+    val isLoadingVideoInfo: StateFlow<Boolean> = _isLoadingVideoInfo.asStateFlow()
+
+    // Add To Playlist State
+    private val _selectedSongForPlaylist = MutableStateFlow<Song?>(null)
+    val selectedSongForPlaylist: StateFlow<Song?> = _selectedSongForPlaylist.asStateFlow()
+
+    fun openAddToPlaylistDialog(song: Song) {
+        _selectedSongForPlaylist.value = song
+    }
+
+    fun closeAddToPlaylistDialog() {
+        _selectedSongForPlaylist.value = null
+    }
+
+    // Local Music Player State (Folder based, MP3 only)
+    private val _localFolders = MutableStateFlow<List<LocalFolder>>(emptyList())
+    val localFolders: StateFlow<List<LocalFolder>> = _localFolders.asStateFlow()
+
+    private val _selectedCategory = MutableStateFlow<FolderCategory?>(null)
+    val selectedCategory: StateFlow<FolderCategory?> = _selectedCategory.asStateFlow()
+
+    private val _selectedFolder = MutableStateFlow<LocalFolder?>(null)
+    val selectedFolder: StateFlow<LocalFolder?> = _selectedFolder.asStateFlow()
+
+    private val _isLoadingLocalMusic = MutableStateFlow(false)
+    val isLoadingLocalMusic: StateFlow<Boolean> = _isLoadingLocalMusic.asStateFlow()
+
+    // Playlists & History
+    val playlists: StateFlow<List<PlaylistEntity>> = musicRepository.getPlaylists()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val playlistsWithCount: StateFlow<List<PlaylistWithCount>> = musicRepository.getPlaylistsWithCount()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val history: StateFlow<List<Song>> = musicRepository.getHistory()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val downloadedSongs: StateFlow<List<Song>> = musicRepository.getDownloadedSongs()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // Player State forwarded from PlaybackManager & QueueManager
+    val currentSong: StateFlow<Song?> = queueManager.currentSong
+    val isPlaying: StateFlow<Boolean> = playbackManager.isPlaying
+    val currentPositionMs: StateFlow<Long> = playbackManager.currentPositionMs
+    val durationMs: StateFlow<Long> = playbackManager.durationMs
+    val isBuffering: StateFlow<Boolean> = playbackManager.isBuffering
+    val activeSource: StateFlow<PlayerSource> = playbackManager.activeSource
+    val cacheState: StateFlow<CacheState> = playbackManager.cacheState
+    val isShuffle: StateFlow<Boolean> = queueManager.isShuffle
+    val repeatMode: StateFlow<RepeatMode> = queueManager.repeatMode
+    val currentQueue: StateFlow<List<Song>> = queueManager.queue
+    val isAudioOnlyMode: StateFlow<Boolean> = playbackManager.isAudioOnlyMode
+    val isAutoNextEnabled: StateFlow<Boolean> = playbackManager.isAutoNextEnabled
+    val pitchSemitones: StateFlow<Float> = playbackManager.pitchSemitones
+    val pitchFactor: StateFlow<Float> = playbackManager.pitchFactor
+    val harmonicAnalysis: StateFlow<com.kiffly.music.player.SongHarmonicAnalysis?> = playbackManager.harmonicAnalysis
+    val isAnalyzingHarmony: StateFlow<Boolean> = playbackManager.isAnalyzingHarmony
+
+    // Equalizer & Volume Booster States
+    val isEqEnabled: StateFlow<Boolean> = playbackManager.audioEffectsManager.isEqEnabled
+    val selectedEqPreset: StateFlow<String> = playbackManager.audioEffectsManager.selectedPreset
+    val eqBands: StateFlow<List<EqBandState>> = playbackManager.audioEffectsManager.bands
+    val boosterPercent: StateFlow<Int> = playbackManager.audioEffectsManager.boosterPercent
+    val eqPresets: List<EqPresetOption> = playbackManager.audioEffectsManager.presets
+
+    // Video player overlay coordinates inside NowPlayingScreen when Video Mode is active
+    data class VideoOverlayBounds(val xPx: Int, val yPx: Int, val widthPx: Int, val heightPx: Int)
+    private val _videoOverlayBounds = MutableStateFlow<VideoOverlayBounds?>(null)
+    val videoOverlayBounds: StateFlow<VideoOverlayBounds?> = _videoOverlayBounds.asStateFlow()
+
+    fun updateVideoOverlayBounds(xPx: Int, yPx: Int, widthPx: Int, heightPx: Int) {
+        _videoOverlayBounds.value = VideoOverlayBounds(xPx, yPx, widthPx, heightPx)
+    }
+
+    fun clearVideoOverlayBounds() {
+        _videoOverlayBounds.value = null
+    }
+
+    private var searchJob: Job? = null
+
+    init {
+        loadRecommendations()
+        playbackManager.onQueueDepleted = {
+            autoReplenishQueue()
+        }
+
+        // Automatic periodic recommendation refresh (every 8 minutes)
+        viewModelScope.launch {
+            while (isActive) {
+                delay(8 * 60 * 1000L)
+                refreshRecommendations(silent = true)
+            }
+        }
+    }
+
+    private fun autoReplenishQueue() {
+        viewModelScope.launch {
+            val recs = musicRepository.getRecommendations().getOrNull() ?: _recommendations.value
+            if (!recs.isNullOrEmpty()) {
+                val currentQueueList = queueManager.queue.value
+                val newSongs = recs.filter { rec -> currentQueueList.none { it.id == rec.id } }
+                val toAdd = if (newSongs.isNotEmpty()) newSongs else recs.shuffled()
+                toAdd.take(15).forEach { queueManager.addToQueue(it) }
+                playbackManager.playNext(isAuto = true)
+            }
+        }
+    }
+
+    fun onSearchQueryChanged(newQuery: String) {
+        _searchQuery.value = newQuery
+        searchJob?.cancel()
+        val trimmed = newQuery.trim()
+        if (trimmed.length >= 2) {
+            searchJob = viewModelScope.launch {
+                delay(850) // allow complete typing before searching & auto-clearing box
+                performSearch(trimmed)
+            }
+        }
+    }
+
+    fun submitSearch() {
+        val trimmed = _searchQuery.value.trim()
+        if (trimmed.isNotEmpty()) {
+            searchJob?.cancel()
+            performSearch(trimmed)
+        }
+    }
+
+    fun clearSearchResults() {
+        searchJob?.cancel()
+        _searchQuery.value = ""
+        _lastSearchedQuery.value = ""
+        _searchResults.value = emptyList()
+        _searchError.value = null
+    }
+
+    fun performSearch(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            _isSearching.value = true
+            _searchError.value = null
+            _lastSearchedQuery.value = trimmed
+            val result = musicRepository.search(trimmed)
+            result.onSuccess { list ->
+                _searchResults.value = list
+                _isSearching.value = false
+                // Automatically wipe edit box text once music results are found
+                if (list.isNotEmpty() && _searchQuery.value.trim().equals(trimmed, ignoreCase = true)) {
+                    _searchQuery.value = ""
+                }
+            }.onFailure { err ->
+                _searchResults.value = emptyList()
+                _searchError.value = err.message ?: "Tidak ada lagu yang ditemukan"
+                _isSearching.value = false
+            }
+        }
+    }
+
+    fun loadRecommendations(forceNextSeed: Boolean = false) {
+        viewModelScope.launch {
+            _isLoadingRecommendations.value = true
+            val result = musicRepository.getRecommendations(forceNextSeed = forceNextSeed)
+            result.onSuccess {
+                _recommendations.value = it
+                _isLoadingRecommendations.value = false
+            }.onFailure {
+                _isLoadingRecommendations.value = false
+            }
+        }
+    }
+
+    fun refreshRecommendations(silent: Boolean = false) {
+        viewModelScope.launch {
+            if (!silent) _isLoadingRecommendations.value = true
+            val result = musicRepository.getRecommendations(forceNextSeed = true)
+            result.onSuccess {
+                _recommendations.value = it
+                _isLoadingRecommendations.value = false
+            }.onFailure {
+                _isLoadingRecommendations.value = false
+            }
+        }
+    }
+
+    fun loadMoreRecommendations() {
+        if (_isLoadingMoreRecommendations.value || _isLoadingRecommendations.value) return
+        viewModelScope.launch {
+            _isLoadingMoreRecommendations.value = true
+            val result = musicRepository.getRecommendations(forceNextSeed = true)
+            result.onSuccess { newList ->
+                val currentList = _recommendations.value
+                val existingIds = currentList.mapTo(HashSet()) { it.id }
+                val freshUnique = newList.filter { it.id !in existingIds }
+                _recommendations.value = if (freshUnique.isNotEmpty()) {
+                    (currentList + freshUnique).takeLast(140)
+                } else {
+                    // All seeds wrapped; present freshly shuffled batch
+                    newList.shuffled()
+                }
+            }
+            _isLoadingMoreRecommendations.value = false
+        }
+    }
+
+    private var channelJob: Job? = null
+
+    fun openChannel(song: Song) {
+        channelJob?.cancel()
+        _channelTitle.value = song.artist.ifBlank { "Channel YouTube" }
+        _channelSongs.value = emptyList()
+        _channelError.value = null
+        _isLoadingChannel.value = true
+
+        channelJob = viewModelScope.launch {
+            val result = musicRepository.getChannelSongs(song)
+            result.onSuccess { list ->
+                _channelSongs.value = list
+                _isLoadingChannel.value = false
+            }.onFailure { err ->
+                _channelError.value = err.message ?: "Gagal memuat lagu channel"
+                _isLoadingChannel.value = false
+            }
+        }
+    }
+
+    fun playSong(song: Song) {
+        playbackManager.playSong(song)
+        viewModelScope.launch {
+            val recs = _recommendations.value
+            if (recs.isNotEmpty()) {
+                val currentQueueList = queueManager.queue.value
+                val newSongs = recs.filter { rec -> currentQueueList.none { it.id == rec.id } }
+                val toAdd = if (newSongs.isNotEmpty()) newSongs else recs.shuffled()
+                toAdd.take(15).forEach { queueManager.addToQueue(it) }
+            }
+        }
+    }
+
+    fun playQueue(songs: List<Song>, startIndex: Int = 0) {
+        playbackManager.playQueue(songs, startIndex)
+    }
+
+    fun togglePlayPause() {
+        playbackManager.togglePlayPause()
+    }
+
+    fun next(isAuto: Boolean = false) {
+        playbackManager.playNext(isAuto = isAuto)
+    }
+
+    fun previous() {
+        playbackManager.playPrevious()
+    }
+
+    fun clearQueue() {
+        playbackManager.clearQueue()
+    }
+
+    fun removeFromQueue(index: Int) {
+        playbackManager.removeFromQueue(index)
+    }
+
+    fun seekTo(positionMs: Long) {
+        playbackManager.seekTo(positionMs)
+    }
+
+    fun fastForward(seconds: Int = 10) {
+        playbackManager.fastForward(seconds)
+    }
+
+    fun fastRewind(seconds: Int = 10) {
+        playbackManager.fastRewind(seconds)
+    }
+
+    fun toggleShuffle() {
+        queueManager.toggleShuffle()
+    }
+
+    fun toggleRepeat() {
+        queueManager.toggleRepeat()
+    }
+
+    fun setAudioOnlyMode(enabled: Boolean) {
+        playbackManager.setAudioOnlyMode(enabled)
+    }
+
+    fun toggleAudioOnlyMode() {
+        playbackManager.toggleAudioOnlyMode()
+    }
+
+    fun setAutoNextEnabled(enabled: Boolean) {
+        playbackManager.setAutoNextEnabled(enabled)
+    }
+
+    fun toggleAutoNext() {
+        playbackManager.toggleAutoNext()
+    }
+
+    // Pitch control actions (0.5 semitone steps)
+    fun setPitchSemitones(semitones: Float) {
+        playbackManager.setPitchSemitones(semitones)
+    }
+
+    fun increasePitch() {
+        playbackManager.increasePitch()
+    }
+
+    fun decreasePitch() {
+        playbackManager.decreasePitch()
+    }
+
+    fun resetPitch() {
+        playbackManager.resetPitch()
+    }
+
+    // Equalizer & Volume Booster actions
+    fun setEqEnabled(enabled: Boolean) {
+        playbackManager.audioEffectsManager.setEqEnabled(enabled)
+        playbackManager.onAudioEffectsChanged()
+    }
+
+    fun selectEqPreset(presetName: String) {
+        playbackManager.audioEffectsManager.selectPreset(presetName)
+        playbackManager.onAudioEffectsChanged()
+    }
+
+    fun adjustEqBand(bandIndex: Int, deltaDb: Int) {
+        playbackManager.audioEffectsManager.adjustBand(bandIndex, deltaDb)
+        playbackManager.onAudioEffectsChanged()
+    }
+
+    fun increaseBooster() {
+        playbackManager.audioEffectsManager.increaseBooster()
+        playbackManager.onAudioEffectsChanged()
+    }
+
+    fun decreaseBooster() {
+        playbackManager.audioEffectsManager.decreaseBooster()
+        playbackManager.onAudioEffectsChanged()
+    }
+
+    fun setBoosterPercent(percent: Int) {
+        playbackManager.audioEffectsManager.setBoosterPercent(percent)
+        playbackManager.onAudioEffectsChanged()
+    }
+
+    fun resetEqAndBooster() {
+        playbackManager.audioEffectsManager.resetAll()
+    }
+
+    // Local Music Player actions
+    fun loadLocalMusic(context: Context, forceRefresh: Boolean = false) {
+        if (!forceRefresh && _localFolders.value.isNotEmpty()) return
+        if (_isLoadingLocalMusic.value) return
+        _isLoadingLocalMusic.value = true
+        viewModelScope.launch(Dispatchers.IO) {
+            val folders = LocalMusicScanner.scanFoldersWithMp3(context)
+            _localFolders.value = folders
+            _isLoadingLocalMusic.value = false
+        }
+    }
+
+    fun selectCategory(category: FolderCategory?) {
+        _selectedCategory.value = category
+        _selectedFolder.value = null
+    }
+
+    fun selectLocalFolder(folder: LocalFolder?) {
+        _selectedFolder.value = folder
+    }
+
+    fun playLocalFolder(folder: LocalFolder, startIndex: Int = 0) {
+        if (folder.songs.isEmpty()) return
+        playbackManager.playQueue(folder.songs, startIndex)
+    }
+
+    // Download Modal preparation (instant, on-device)
+    fun openDownloadDialog(song: Song) {
+        _selectedSongForDownload.value = song
+        _videoInfo.value = null
+        _isLoadingVideoInfo.value = false
+    }
+
+    fun closeDownloadDialog() {
+        _selectedSongForDownload.value = null
+        _videoInfo.value = null
+    }
+
+    fun triggerDownload(song: Song, mediaType: String, quality: String) {
+        viewModelScope.launch {
+            downloadRepository.startDownload(song, mediaType, quality)
+            closeDownloadDialog()
+        }
+    }
+
+    // Playlist actions
+    fun createPlaylist(name: String) {
+        viewModelScope.launch {
+            musicRepository.createPlaylist(name)
+        }
+    }
+
+    fun deletePlaylist(playlist: PlaylistEntity) {
+        viewModelScope.launch {
+            musicRepository.deletePlaylist(playlist)
+        }
+    }
+
+    fun deletePlaylist(playlist: PlaylistWithCount) {
+        viewModelScope.launch {
+            musicRepository.deletePlaylistById(playlist.id, playlist.name, playlist.createdAt)
+        }
+    }
+
+    fun addSongToPlaylist(playlistId: Long, song: Song) {
+        viewModelScope.launch {
+            musicRepository.addSongToPlaylist(playlistId, song)
+        }
+    }
+
+    fun removeSongFromPlaylist(playlistId: Long, songId: String) {
+        viewModelScope.launch {
+            musicRepository.removeSongFromPlaylist(playlistId, songId)
+        }
+    }
+
+    fun clearHistory() {
+        viewModelScope.launch {
+            musicRepository.clearHistory()
+        }
+    }
+}
+
+class MusicViewModelFactory(
+    private val musicRepository: MusicRepository,
+    private val downloadRepository: DownloadRepository,
+    private val playbackManager: PlaybackManager,
+    private val queueManager: QueueManager
+) : ViewModelProvider.Factory {
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+        return MusicViewModel(
+            musicRepository,
+            downloadRepository,
+            playbackManager,
+            queueManager
+        ) as T
+    }
+}

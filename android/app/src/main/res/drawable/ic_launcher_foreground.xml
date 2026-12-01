@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Music Note and Glow -->
+    <path
+        android:fillColor="#7C4DFF"
+        android:pathData="M48,34v30.55c-1.62,-0.94 -3.5,-1.55 -5.5,-1.55 -6.07,0 -11,4.93 -11,11s4.93,11 11,11 11,-4.93 11,-11V44h16V34H48z"/>
+    <!-- Cyan Sound Wave Accent -->
+    <path
+        android:fillColor="#00E5FF"
+        android:pathData="M65,48c2.5,2.5 4,6 4,10s-1.5,7.5 -4,10l2.5,2.5c3.2,-3.2 5,-7.7 5,-12.5s-1.8,-9.3 -5,-12.5L65,48z"/>
+</vector>
