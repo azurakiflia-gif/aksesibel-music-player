@@ -3,6 +3,7 @@ package com.kiffly.music.ui.screens.localmusic
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -39,12 +40,15 @@ import androidx.compose.material.icons.filled.SdCard
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -67,9 +71,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import com.kiffly.music.data.local.FolderCategory
 import com.kiffly.music.data.local.LocalFolder
+import com.kiffly.music.data.model.Song
+import com.kiffly.music.ui.components.AddToPlaylistDialog
 import com.kiffly.music.ui.navigation.Screen
 import com.kiffly.music.ui.theme.CyanAccent
 import com.kiffly.music.ui.theme.DarkBackground
@@ -92,6 +99,11 @@ fun LocalMusicScreen(
     val isLoading by viewModel.isLoadingLocalMusic.collectAsState()
     val currentSong by viewModel.currentSong.collectAsState()
     val isPlaying by viewModel.isPlaying.collectAsState()
+    val playlists by viewModel.playlists.collectAsState()
+
+    var folderForPlaylist by remember { mutableStateOf<LocalFolder?>(null) }
+    var songForPlaylistInTab by remember { mutableStateOf<Song?>(null) }
+    var showFolderPickerDialog by remember { mutableStateOf(false) }
 
     val permissionToRequest = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Manifest.permission.READ_MEDIA_AUDIO
@@ -242,27 +254,49 @@ fun LocalMusicScreen(
                     )
                 }
 
-                IconButton(
-                    onClick = {
-                        if (hasPermission) {
-                            viewModel.loadLocalMusic(context, forceRefresh = true)
-                        } else {
-                            permissionLauncher.launch(permissionToRequest)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (hasPermission && folders.isNotEmpty()) {
+                        IconButton(
+                            onClick = { showFolderPickerDialog = true },
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(DarkSurfaceElevated)
+                                .semantics {
+                                    contentDescription = "Tambah folder ke playlist"
+                                }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlaylistAdd,
+                                contentDescription = null,
+                                tint = CyanAccent
+                            )
                         }
-                    },
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .background(DarkSurfaceElevated)
-                        .semantics {
-                            contentDescription = "Pindai ulang folder MP3 lokal"
-                        }
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = null,
-                        tint = PrimaryPurple
-                    )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+
+                    IconButton(
+                        onClick = {
+                            if (hasPermission) {
+                                viewModel.loadLocalMusic(context, forceRefresh = true)
+                            } else {
+                                permissionLauncher.launch(permissionToRequest)
+                            }
+                        },
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(DarkSurfaceElevated)
+                            .semantics {
+                                contentDescription = "Pindai ulang folder lokal"
+                            }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = null,
+                            tint = PrimaryPurple
+                        )
+                    }
                 }
             }
         }
@@ -393,6 +427,34 @@ fun LocalMusicScreen(
                 )
             }
 
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Button(
+                onClick = { folderForPlaylist = folder },
+                colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceElevated),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "Tambah folder ${folder.name} ke playlist"
+                    }
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PlaylistAdd,
+                    contentDescription = null,
+                    tint = CyanAccent,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Tambah Folder ke Playlist",
+                    color = TextPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp
+                )
+            }
+
             Spacer(modifier = Modifier.height(14.dp))
 
             LazyColumn(
@@ -510,7 +572,7 @@ fun LocalMusicScreen(
                                         text = { Text("Tambahkan ke Playlist", color = TextPrimary) },
                                         onClick = {
                                             songMenuExpanded = false
-                                            viewModel.openAddToPlaylistDialog(song)
+                                            songForPlaylistInTab = song
                                         }
                                     )
                                 }
@@ -540,7 +602,8 @@ fun LocalMusicScreen(
                 items(categoryFolders) { folder ->
                     FolderCardItem(
                         folder = folder,
-                        onClick = { viewModel.selectLocalFolder(folder) }
+                        onClick = { viewModel.selectLocalFolder(folder) },
+                        onAddToPlaylistClick = { folderForPlaylist = folder }
                     )
                 }
             }
@@ -586,6 +649,146 @@ fun LocalMusicScreen(
                 }
             }
         }
+    }
+
+    // Dialog pemilih folder cepat di dalam Tab Lokal
+    if (showFolderPickerDialog) {
+        Dialog(onDismissRequest = { showFolderPickerDialog = false }) {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = DarkSurfaceElevated),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp)
+                ) {
+                    Text(
+                        text = "Pilih Folder untuk Playlist",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Ketuk folder untuk memasukkan semua lagunya ke playlist",
+                        fontSize = 12.sp,
+                        color = TextMuted
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    LazyColumn(modifier = Modifier.weight(1f, fill = false)) {
+                        items(folders) { folder ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(role = Role.Button) {
+                                        showFolderPickerDialog = false
+                                        folderForPlaylist = folder
+                                    }
+                                    .semantics(mergeDescendants = true) {
+                                        role = Role.Button
+                                        contentDescription = "Folder ${folder.name}, ${folder.songs.size} lagu"
+                                    }
+                                    .padding(vertical = 10.dp, horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Folder,
+                                    contentDescription = null,
+                                    tint = PrimaryPurple,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = folder.name,
+                                        color = TextPrimary,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${folder.songs.size} lagu",
+                                        color = CyanAccent,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        Spacer(modifier = Modifier.weight(1f))
+                        TextButton(onClick = { showFolderPickerDialog = false }) {
+                            Text("Tutup", color = TextSecondary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Dialog Tambah Seluruh Folder ke Playlist di Tab Lokal
+    folderForPlaylist?.let { targetFolder ->
+        AddToPlaylistDialog(
+            playlists = playlists,
+            onDismiss = { folderForPlaylist = null },
+            onPlaylistSelected = { playlistId ->
+                val targetPlaylist = playlists.find { it.id == playlistId }
+                viewModel.addFolderToPlaylist(playlistId, targetFolder)
+                Toast.makeText(
+                    context,
+                    "Folder \"${targetFolder.name}\" (${targetFolder.songs.size} lagu) ditambahkan ke playlist ${targetPlaylist?.name ?: ""}".trim(),
+                    Toast.LENGTH_SHORT
+                ).show()
+            },
+            onCreateNewPlaylist = { name ->
+                viewModel.createPlaylistAndAddFolder(name, targetFolder)
+                Toast.makeText(
+                    context,
+                    "Playlist \"$name\" dibuat dengan ${targetFolder.songs.size} lagu dari \"${targetFolder.name}\"",
+                    Toast.LENGTH_SHORT
+                ).show()
+            },
+            dialogTitle = "Tambah Folder ke Playlist",
+            subtitle = "${targetFolder.name} • ${targetFolder.songs.size} lagu",
+            defaultNewPlaylistName = targetFolder.name,
+            autoCloseOnCreate = true
+        )
+    }
+
+    // Dialog Tambah Lagu Lokal ke Playlist di Tab Lokal
+    songForPlaylistInTab?.let { targetSong ->
+        AddToPlaylistDialog(
+            song = targetSong,
+            playlists = playlists,
+            onDismiss = { songForPlaylistInTab = null },
+            onPlaylistSelected = { playlistId ->
+                val targetPlaylist = playlists.find { it.id == playlistId }
+                viewModel.addSongToPlaylist(playlistId, targetSong)
+                Toast.makeText(
+                    context,
+                    "\"${targetSong.title}\" ditambahkan ke playlist ${targetPlaylist?.name ?: ""}".trim(),
+                    Toast.LENGTH_SHORT
+                ).show()
+            },
+            onCreateNewPlaylist = { name ->
+                viewModel.createPlaylistAndAddSong(name, targetSong)
+                Toast.makeText(
+                    context,
+                    "Playlist \"$name\" dibuat & \"${targetSong.title}\" ditambahkan",
+                    Toast.LENGTH_SHORT
+                ).show()
+            },
+            autoCloseOnCreate = true
+        )
     }
 }
 
@@ -661,73 +864,96 @@ fun CategoryCardItem(
 @Composable
 fun FolderCardItem(
     folder: LocalFolder,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onAddToPlaylistClick: () -> Unit
 ) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(DarkSurfaceElevated)
-            .clickable(role = Role.Button) { onClick() }
-            .semantics(mergeDescendants = true) {
-                role = Role.Button
-                contentDescription = "${folder.name}, ${folder.songs.size} lagu"
-            }
-            .padding(14.dp)
+            .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 6.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
+            Row(
                 modifier = Modifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(PrimaryPurple.copy(alpha = 0.2f)),
-                contentAlignment = Alignment.Center
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(role = Role.Button) { onClick() }
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        contentDescription = "${folder.name}, ${folder.songs.size} lagu"
+                    }
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(PrimaryPurple.copy(alpha = 0.2f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Folder,
+                        contentDescription = null,
+                        tint = PrimaryPurple,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(14.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = folder.name,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = folder.path,
+                        fontSize = 11.sp,
+                        color = TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(CyanAccent.copy(alpha = 0.15f))
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "${folder.songs.size} Lagu",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = CyanAccent
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = onAddToPlaylistClick,
+                modifier = Modifier.semantics {
+                    contentDescription = "Tambah folder ${folder.name} ke playlist"
+                }
             ) {
                 Icon(
-                    imageVector = Icons.Default.Folder,
+                    imageVector = Icons.Default.PlaylistAdd,
                     contentDescription = null,
-                    tint = PrimaryPurple,
-                    modifier = Modifier.size(26.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.width(14.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = folder.name,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = folder.path,
-                    fontSize = 11.sp,
-                    color = TextMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(CyanAccent.copy(alpha = 0.15f))
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            ) {
-                Text(
-                    text = "${folder.songs.size} Lagu",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = CyanAccent
+                    tint = CyanAccent,
+                    modifier = Modifier.size(22.dp)
                 )
             }
         }

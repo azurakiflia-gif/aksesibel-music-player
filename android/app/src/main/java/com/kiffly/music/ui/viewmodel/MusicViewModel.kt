@@ -74,6 +74,12 @@ class MusicViewModel(
     private val _isLoadingChannel = MutableStateFlow(false)
     val isLoadingChannel: StateFlow<Boolean> = _isLoadingChannel.asStateFlow()
 
+    private val _isLoadingMoreChannel = MutableStateFlow(false)
+    val isLoadingMoreChannel: StateFlow<Boolean> = _isLoadingMoreChannel.asStateFlow()
+
+    private val _hasMoreChannelSongs = MutableStateFlow(false)
+    val hasMoreChannelSongs: StateFlow<Boolean> = _hasMoreChannelSongs.asStateFlow()
+
     private val _channelError = MutableStateFlow<String?>(null)
     val channelError: StateFlow<String?> = _channelError.asStateFlow()
 
@@ -290,23 +296,114 @@ class MusicViewModel(
         }
     }
 
+    private data class ChannelPaginationContext(
+        val channelName: String,
+        val channelId: String,
+        val channelUrl: String,
+        val nextContinuationToken: String?,
+        val apiKey: String?,
+        val clientVersion: String,
+        val isSearchFallback: Boolean
+    )
+
     private var channelJob: Job? = null
+    private var loadMoreChannelJob: Job? = null
+    private var channelPagination: ChannelPaginationContext? = null
 
     fun openChannel(song: Song) {
         channelJob?.cancel()
+        loadMoreChannelJob?.cancel()
+        channelPagination = null
         _channelTitle.value = song.artist.ifBlank { "Channel YouTube" }
         _channelSongs.value = emptyList()
         _channelError.value = null
         _isLoadingChannel.value = true
+        _isLoadingMoreChannel.value = false
+        _hasMoreChannelSongs.value = false
 
         channelJob = viewModelScope.launch {
-            val result = musicRepository.getChannelSongs(song)
-            result.onSuccess { list ->
-                _channelSongs.value = list
+            val result = musicRepository.getChannelPage(song)
+            result.onSuccess { page ->
+                if (page.resolvedChannelTitle.isNotBlank()) {
+                    _channelTitle.value = page.resolvedChannelTitle
+                }
+                _channelSongs.value = page.songs
+                val canLoadMore = !page.nextContinuationToken.isNullOrBlank() && !page.apiKey.isNullOrBlank()
+                channelPagination = ChannelPaginationContext(
+                    channelName = page.resolvedChannelTitle.ifBlank { _channelTitle.value },
+                    channelId = page.resolvedChannelId.ifBlank { song.channelId },
+                    channelUrl = page.resolvedChannelUrl.ifBlank { song.channelUrl },
+                    nextContinuationToken = page.nextContinuationToken,
+                    apiKey = page.apiKey,
+                    clientVersion = page.clientVersion,
+                    isSearchFallback = page.isSearchFallback
+                )
+                _hasMoreChannelSongs.value = canLoadMore
                 _isLoadingChannel.value = false
             }.onFailure { err ->
                 _channelError.value = err.message ?: "Gagal memuat lagu channel"
                 _isLoadingChannel.value = false
+            }
+        }
+    }
+
+    fun loadMoreChannelSongs() {
+        val ctx = channelPagination ?: return
+        val token = ctx.nextContinuationToken
+        val key = ctx.apiKey
+        if (_isLoadingChannel.value || _isLoadingMoreChannel.value ||
+            token.isNullOrBlank() || key.isNullOrBlank()
+        ) {
+            return
+        }
+
+        loadMoreChannelJob = viewModelScope.launch {
+            _isLoadingMoreChannel.value = true
+            try {
+                var currentToken: String? = token
+                var appended = false
+                var attempts = 0
+
+                while (!currentToken.isNullOrBlank() && !appended && attempts < 2) {
+                    attempts++
+                    val nextPage = musicRepository.getChannelNextPage(
+                        continuationToken = currentToken,
+                        apiKey = key,
+                        clientVersion = ctx.clientVersion,
+                        channelName = ctx.channelName,
+                        channelId = ctx.channelId,
+                        channelUrl = ctx.channelUrl,
+                        isSearchFallback = ctx.isSearchFallback
+                    ).getOrNull()
+
+                    if (nextPage == null) {
+                        currentToken = null
+                        break
+                    }
+
+                    val existingIds = _channelSongs.value.mapTo(HashSet()) { it.id }
+                    val uniqueNew = nextPage.songs.filter { it.id !in existingIds }
+                    if (uniqueNew.isNotEmpty()) {
+                        _channelSongs.value = _channelSongs.value + uniqueNew
+                        appended = true
+                    }
+
+                    currentToken = if (nextPage.nextContinuationToken == currentToken) {
+                        null
+                    } else {
+                        nextPage.nextContinuationToken
+                    }
+
+                    if (nextPage.songs.isEmpty()) {
+                        currentToken = null
+                        break
+                    }
+                }
+
+                channelPagination = ctx.copy(nextContinuationToken = currentToken)
+                _hasMoreChannelSongs.value = !currentToken.isNullOrBlank()
+            } finally {
+                _isLoadingMoreChannel.value = false
             }
         }
     }
@@ -503,6 +600,24 @@ class MusicViewModel(
     fun addSongToPlaylist(playlistId: Long, song: Song) {
         viewModelScope.launch {
             musicRepository.addSongToPlaylist(playlistId, song)
+        }
+    }
+
+    fun addFolderToPlaylist(playlistId: Long, folder: LocalFolder) {
+        viewModelScope.launch {
+            musicRepository.addSongsToPlaylist(playlistId, folder.songs)
+        }
+    }
+
+    fun createPlaylistAndAddFolder(playlistName: String, folder: LocalFolder) {
+        viewModelScope.launch {
+            musicRepository.createPlaylistAndAddSongs(playlistName, folder.songs)
+        }
+    }
+
+    fun createPlaylistAndAddSong(playlistName: String, song: Song) {
+        viewModelScope.launch {
+            musicRepository.createPlaylistAndAddSongs(playlistName, listOf(song))
         }
     }
 

@@ -8,6 +8,7 @@ import com.kiffly.music.data.local.entities.PlaylistEntity
 import com.kiffly.music.data.local.entities.PlaylistSongCrossRef
 import com.kiffly.music.data.model.Song
 import com.kiffly.music.data.remote.ApiClient
+import com.kiffly.music.data.remote.ChannelPageResult
 import com.kiffly.music.data.remote.DirectYouTubeSearcher
 import com.kiffly.music.data.remote.dto.VideoDataDto
 import kotlinx.coroutines.flow.Flow
@@ -83,18 +84,39 @@ class MusicRepository(
         return Result.failure(Exception("Gagal memuat rekomendasi musik"))
     }
 
-    suspend fun getChannelSongs(song: Song): Result<List<Song>> {
-        val list = DirectYouTubeSearcher.fetchChannelSongs(
+    suspend fun getChannelPage(song: Song): Result<ChannelPageResult> {
+        val page = DirectYouTubeSearcher.fetchChannelPage(
             channelName = song.artist,
             channelId = song.channelId,
             channelUrl = song.channelUrl,
             sourceVideoId = song.id
         )
-        return if (list.isNotEmpty()) {
-            Result.success(list)
+        return if (page.songs.isNotEmpty()) {
+            Result.success(page)
         } else {
             Result.failure(Exception("Tidak dapat memuat daftar musik dari channel ${song.artist}"))
         }
+    }
+
+    suspend fun getChannelNextPage(
+        continuationToken: String,
+        apiKey: String,
+        clientVersion: String,
+        channelName: String,
+        channelId: String,
+        channelUrl: String,
+        isSearchFallback: Boolean
+    ): Result<ChannelPageResult> {
+        val page = DirectYouTubeSearcher.fetchChannelNextPage(
+            continuationToken = continuationToken,
+            apiKey = apiKey,
+            clientVersion = clientVersion,
+            channelName = channelName,
+            channelId = channelId,
+            channelUrl = channelUrl,
+            isSearchFallback = isSearchFallback
+        )
+        return Result.success(page)
     }
 
     // Video Info & format options with instant responsive fallback
@@ -187,6 +209,31 @@ class MusicRepository(
             isDownloaded = song.isDownloaded
         )
         playlistDao.addSongToPlaylist(crossRef)
+    }
+
+    suspend fun addSongsToPlaylist(playlistId: Long, songs: List<Song>) {
+        if (songs.isEmpty()) return
+        val baseTime = System.currentTimeMillis()
+        val refs = songs.mapIndexed { index, song ->
+            PlaylistSongCrossRef(
+                playlistId = playlistId,
+                songId = song.id,
+                songTitle = song.title,
+                songArtist = song.artist,
+                songDuration = song.duration,
+                songThumbnail = song.thumbnailUrl,
+                localFilePath = song.localFilePath,
+                isDownloaded = song.isDownloaded,
+                addedAt = baseTime + index
+            )
+        }
+        playlistDao.addSongsToPlaylist(refs)
+    }
+
+    suspend fun createPlaylistAndAddSongs(name: String, songs: List<Song>): Long {
+        val playlistId = playlistDao.createPlaylist(PlaylistEntity(name = name))
+        addSongsToPlaylist(playlistId, songs)
+        return playlistId
     }
 
     suspend fun removeSongFromPlaylist(playlistId: Long, songId: String) {

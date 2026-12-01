@@ -32,11 +32,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.kiffly.music.data.local.entities.PlaylistEntity
 import com.kiffly.music.data.model.Song
+import com.kiffly.music.ui.theme.CyanAccent
 import com.kiffly.music.ui.theme.DarkSurfaceElevated
 import com.kiffly.music.ui.theme.PrimaryPurple
 import com.kiffly.music.ui.theme.TextMuted
@@ -45,14 +47,18 @@ import com.kiffly.music.ui.theme.TextSecondary
 
 @Composable
 fun AddToPlaylistDialog(
-    song: Song,
+    song: Song? = null,
     playlists: List<PlaylistEntity>,
     onDismiss: () -> Unit,
     onPlaylistSelected: (Long) -> Unit,
-    onCreateNewPlaylist: (String) -> Unit
+    onCreateNewPlaylist: (String) -> Unit,
+    dialogTitle: String = "Tambahkan ke Playlist",
+    subtitle: String? = song?.title,
+    defaultNewPlaylistName: String = "",
+    autoCloseOnCreate: Boolean = false
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
-    var newPlaylistName by remember { mutableStateOf("") }
+    var newPlaylistName by remember(defaultNewPlaylistName) { mutableStateOf(defaultNewPlaylistName) }
 
     if (showCreateDialog) {
         AlertDialog(
@@ -75,15 +81,19 @@ fun AddToPlaylistDialog(
             confirmButton = {
                 Button(
                     onClick = {
-                        if (newPlaylistName.isNotBlank()) {
-                            onCreateNewPlaylist(newPlaylistName.trim())
+                        val trimmed = newPlaylistName.trim()
+                        if (trimmed.isNotBlank()) {
+                            onCreateNewPlaylist(trimmed)
                             newPlaylistName = ""
                             showCreateDialog = false
+                            if (autoCloseOnCreate) {
+                                onDismiss()
+                            }
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = PrimaryPurple)
                 ) {
-                    Text("Buat")
+                    Text(if (autoCloseOnCreate) "Buat & Simpan" else "Buat")
                 }
             },
             dismissButton = {
@@ -109,19 +119,33 @@ fun AddToPlaylistDialog(
                     .padding(20.dp)
             ) {
                 Text(
-                    text = "Tambahkan ke Playlist",
+                    text = dialogTitle,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     color = TextPrimary
                 )
 
-                Spacer(modifier = Modifier.height(16.dp))
+                if (!subtitle.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = subtitle,
+                        fontSize = 13.sp,
+                        color = CyanAccent,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
 
                 // Create New Playlist Row
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { showCreateDialog = true }
+                        .clickable {
+                            newPlaylistName = defaultNewPlaylistName
+                            showCreateDialog = true
+                        }
                         .padding(vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {

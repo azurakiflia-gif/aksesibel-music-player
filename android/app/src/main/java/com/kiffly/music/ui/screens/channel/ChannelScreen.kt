@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -26,8 +27,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -58,8 +61,26 @@ fun ChannelScreen(
     val channelTitle by viewModel.channelTitle.collectAsState()
     val songs by viewModel.channelSongs.collectAsState()
     val isLoading by viewModel.isLoadingChannel.collectAsState()
+    val isLoadingMore by viewModel.isLoadingMoreChannel.collectAsState()
+    val hasMoreSongs by viewModel.hasMoreChannelSongs.collectAsState()
     val error by viewModel.channelError.collectAsState()
     val currentSong by viewModel.currentSong.collectAsState()
+    val listState = rememberLazyListState()
+
+    // Muat halaman berikutnya otomatis saat pengguna scroll mendekati bagian bawah daftar channel
+    LaunchedEffect(listState, songs.size, hasMoreSongs, isLoadingMore) {
+        if (songs.isNotEmpty() && hasMoreSongs && !isLoadingMore) {
+            snapshotFlow {
+                val layout = listState.layoutInfo
+                val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: 0
+                lastVisible to layout.totalItemsCount
+            }.collect { (lastVisible, total) ->
+                if (total > 0 && lastVisible >= total - 3) {
+                    viewModel.loadMoreChannelSongs()
+                }
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -119,7 +140,7 @@ fun ChannelScreen(
                     .fillMaxWidth()
                     .semantics {
                         role = Role.Button
-                        contentDescription = "Putar semua (${songs.size} lagu)"
+                        contentDescription = "Putar semua ${songs.size} lagu"
                     }
             ) {
                 Icon(
@@ -130,7 +151,7 @@ fun ChannelScreen(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Putar Semua (${songs.size} Lagu)",
+                    text = "Putar Semua (${songs.size}${if (hasMoreSongs) "+" else ""} Lagu)",
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp
@@ -182,11 +203,15 @@ fun ChannelScreen(
             }
             else -> {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 90.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    itemsIndexed(songs) { index, song ->
+                    itemsIndexed(
+                        items = songs,
+                        key = { _, song -> song.id }
+                    ) { index, song ->
                         SongItemRow(
                             song = song,
                             isCurrentPlaying = currentSong?.id == song.id,
@@ -198,6 +223,45 @@ fun ChannelScreen(
                             onAddToPlaylistClick = { viewModel.openAddToPlaylistDialog(song) },
                             onPlayNextClick = { viewModel.playbackManager.queueManager.addToNext(song) }
                         )
+                    }
+
+                    if (isLoadingMore) {
+                        item(key = "channel_loading_more") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 16.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CircularProgressIndicator(
+                                    color = CyanAccent,
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = "Memuat konten berikutnya...",
+                                    color = TextMuted,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
+                    } else if (!hasMoreSongs && songs.isNotEmpty()) {
+                        item(key = "channel_end_footer") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 14.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Semua ${songs.size} konten channel ditampilkan",
+                                    color = TextMuted,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
                     }
                 }
             }
