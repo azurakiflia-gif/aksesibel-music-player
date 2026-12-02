@@ -65,25 +65,25 @@ class PlaybackManager(
     private val scope = CoroutineScope(Dispatchers.Main + Job())
     val audioCacheManager = YouTubeAudioCacheManager(context)
     val audioEffectsManager = AudioEffectsManager(context)
+    val musicPitchProcessor = MusicPitchAudioProcessor()
 
     private val audioAttributes = AudioAttributes.Builder()
         .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
         .setUsage(C.USAGE_MEDIA)
         .build()
 
-    // High-clarity 32-bit float 48kHz audio pipeline to minimize metallic/robotic pitch-shift artifacts
+    // High-clarity Float32 audio pipeline: Phase Vocoder pitch shifter first, then EQ/Booster + soft-limiter.
+    // Avoids forcing 48kHz resampling or speech-grade 16-bit Sonic WSOLA artifacts on music.
     private val renderersFactory = object : DefaultRenderersFactory(context) {
         override fun buildAudioSink(
             context: Context,
             enableFloatOutput: Boolean,
             enableAudioTrackPlaybackParams: Boolean
         ): AudioSink {
-            val sonic = SonicAudioProcessor().apply {
-                setOutputSampleRateHz(48000)
-            }
+            val sonic = SonicAudioProcessor()
             val silenceSkipping = SilenceSkippingAudioProcessor()
             val chain = DefaultAudioSink.DefaultAudioProcessorChain(
-                arrayOf(audioEffectsManager.dspProcessor),
+                arrayOf(musicPitchProcessor, audioEffectsManager.dspProcessor),
                 silenceSkipping,
                 sonic
             )
@@ -204,7 +204,8 @@ class PlaybackManager(
                         _activeSource.value = PlayerSource.LOCAL_OFFLINE
                         activeYouTubePlayer?.pause()
                         audioEffectsManager.attachToAudioSession(exoPlayer.audioSessionId)
-                        exoPlayer.playbackParameters = PlaybackParameters(1.0f, _pitchFactor.value)
+                        musicPitchProcessor.setPitchFactor(_pitchFactor.value)
+                        exoPlayer.playbackParameters = PlaybackParameters.DEFAULT
                         if (shouldPlayAfterHandoff) {
                             exoPlayer.play()
                             _isPlaying.value = true
@@ -311,8 +312,11 @@ class PlaybackManager(
 
     fun applyPitchToPlayer(factor: Float) {
         try {
-            val speed = exoPlayer.playbackParameters.speed
-            exoPlayer.playbackParameters = PlaybackParameters(speed, factor)
+            musicPitchProcessor.setPitchFactor(factor)
+            val current = exoPlayer.playbackParameters
+            if (current.pitch != 1.0f) {
+                exoPlayer.playbackParameters = PlaybackParameters(current.speed, 1.0f)
+            }
         } catch (e: Exception) {
             Log.e("PlaybackManager", "Error applying pitch parameter: ${e.message}")
         }
@@ -609,7 +613,7 @@ class PlaybackManager(
 
         exoPlayer.stop()
         exoPlayer.setMediaItem(mediaItem)
-        exoPlayer.playbackParameters = PlaybackParameters(1.0f, _pitchFactor.value)
+        exoPlayer.playbackParameters = PlaybackParameters.DEFAULT
         if (startPositionMs > 0L) {
             exoPlayer.seekTo(startPositionMs)
         }
@@ -695,7 +699,8 @@ class PlaybackManager(
 
         exoPlayer.stop()
         exoPlayer.setMediaItem(mediaItem)
-        exoPlayer.playbackParameters = PlaybackParameters(1.0f, _pitchFactor.value)
+        musicPitchProcessor.setPitchFactor(_pitchFactor.value)
+        exoPlayer.playbackParameters = PlaybackParameters.DEFAULT
         exoPlayer.seekTo(resumePosMs)
         exoPlayer.prepare()
     }

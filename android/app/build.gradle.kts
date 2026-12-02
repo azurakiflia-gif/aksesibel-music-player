@@ -36,8 +36,8 @@ android {
         applicationId = "com.kiffly.music"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.0.2"
+        versionCode = 4
+        versionName = "1.0.3"
 
         resourceConfigurations += listOf("id", "in", "en")
 
@@ -159,4 +159,7 @@ dependencies {
 
     // WorkManager
     implementation("androidx.work:work-runtime-ktx:2.9.0")
+
+    // Unit testing
+    testImplementation("junit:junit:4.13.2")
 }
