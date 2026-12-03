@@ -50,6 +50,9 @@ import com.kiffly.music.ui.theme.DarkBackground
 import com.kiffly.music.ui.theme.PrimaryPurple
 import com.kiffly.music.ui.theme.TextMuted
 import com.kiffly.music.ui.theme.TextPrimary
+import com.kiffly.music.ui.util.LocalScreenReaderEnabled
+import com.kiffly.music.ui.util.talkBackHeading
+import com.kiffly.music.ui.util.talkBackSemantics
 import com.kiffly.music.ui.viewmodel.MusicViewModel
 
 @Composable
@@ -66,6 +69,7 @@ fun ChannelScreen(
     val error by viewModel.channelError.collectAsState()
     val currentSong by viewModel.currentSong.collectAsState()
     val listState = rememberLazyListState()
+    val screenReaderEnabled = LocalScreenReaderEnabled.current
 
     // Muat halaman berikutnya otomatis saat pengguna scroll mendekati bagian bawah daftar channel
     LaunchedEffect(listState, songs.size, hasMoreSongs, isLoadingMore) {
@@ -96,7 +100,7 @@ fun ChannelScreen(
         ) {
             IconButton(
                 onClick = onBack,
-                modifier = Modifier.semantics {
+                modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
                     contentDescription = "Kembali"
                 }
             ) {
@@ -121,7 +125,7 @@ fun ChannelScreen(
                     color = TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.semantics { heading() }
+                    modifier = Modifier.talkBackHeading(screenReaderEnabled)
                 )
             }
         }
@@ -138,7 +142,7 @@ fun ChannelScreen(
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .semantics {
+                    .talkBackSemantics(screenReaderEnabled) {
                         role = Role.Button
                         contentDescription = "Putar semua ${songs.size} lagu"
                     }

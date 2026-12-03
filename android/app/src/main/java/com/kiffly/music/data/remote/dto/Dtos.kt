@@ -141,3 +141,51 @@ data class StreamDataDto(
     val streamUrl: String?
 )
 
+data class SeparationEnginesResponseDto(
+    val success: Boolean,
+    val engines: SeparationEnginesDto
+)
+
+data class SeparationEnginesDto(
+    val mdx: Boolean = false,
+    val demucs: Boolean = false,
+    val ffmpeg: Boolean = false,
+    val device: String = "cpu",
+    val recommendedEngine: String = "none",
+    val ready: Boolean = false
+)
+
+data class SeparationStartResponseDto(
+    val success: Boolean,
+    val jobId: String,
+    val status: String,
+    val engineUsed: String = "",
+    val job: SeparationJobDto? = null
+)
+
+data class SeparationStatusResponseDto(
+    val success: Boolean,
+    val job: SeparationJobDto
+)
+
+data class SeparationJobDto(
+    val jobId: String,
+    val title: String,
+    val engineRequested: String = "auto",
+    val engineUsed: String = "",
+    val mode: String = "2stems",
+    val status: String,
+    val progress: Float = 0f,
+    val step: String = "",
+    val error: String? = null,
+    val stems: List<StemResultDto> = emptyList()
+)
+
+data class StemResultDto(
+    val id: String,
+    val label: String,
+    val filename: String,
+    val sizeBytes: Long = 0L,
+    val url: String
+)
+

@@ -8,10 +8,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.core.content.ContextCompat
 import androidx.navigation.compose.rememberNavController
 import com.kiffly.music.ui.navigation.KifflyNavHost
 import com.kiffly.music.ui.theme.KifflyMusicTheme
+import com.kiffly.music.ui.util.LocalScreenReaderEnabled
+import com.kiffly.music.ui.util.rememberScreenReaderEnabled
 import com.kiffly.music.ui.viewmodel.DownloadViewModel
 import com.kiffly.music.ui.viewmodel.DownloadViewModelFactory
 import com.kiffly.music.ui.viewmodel.MusicViewModel
@@ -66,13 +69,16 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             KifflyMusicTheme {
-                val navController = rememberNavController()
-                KifflyNavHost(
-                    navController = navController,
-                    musicViewModel = musicViewModel,
-                    downloadViewModel = downloadViewModel,
-                    settingsViewModel = settingsViewModel
-                )
+                val screenReaderEnabled = rememberScreenReaderEnabled()
+                CompositionLocalProvider(LocalScreenReaderEnabled provides screenReaderEnabled) {
+                    val navController = rememberNavController()
+                    KifflyNavHost(
+                        navController = navController,
+                        musicViewModel = musicViewModel,
+                        downloadViewModel = downloadViewModel,
+                        settingsViewModel = settingsViewModel
+                    )
+                }
             }
         }
     }

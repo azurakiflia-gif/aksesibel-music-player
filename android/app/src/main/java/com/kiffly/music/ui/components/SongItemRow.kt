@@ -43,10 +43,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -61,6 +59,11 @@ import com.kiffly.music.ui.theme.SuccessGreen
 import com.kiffly.music.ui.theme.TextMuted
 import com.kiffly.music.ui.theme.TextPrimary
 import com.kiffly.music.ui.theme.TextSecondary
+import com.kiffly.music.ui.util.LocalScreenReaderEnabled
+import com.kiffly.music.ui.util.talkBackClearSemantics
+import com.kiffly.music.ui.util.talkBackDescription
+import com.kiffly.music.ui.util.talkBackRole
+import com.kiffly.music.ui.util.talkBackSemantics
 
 @Composable
 fun SongItemRow(
@@ -77,14 +80,17 @@ fun SongItemRow(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val screenReaderEnabled = LocalScreenReaderEnabled.current
     val canOpenChannel = onChannelClick != null && !song.id.startsWith("local_")
 
-    val talkBackDescription = buildString {
-        append(song.title)
-        if (!canOpenChannel) append(", ${song.artist}")
-        if (song.duration.isNotBlank() && song.duration != "00:00") append(", ${song.duration}")
-        if (isCurrentPlaying) append(", sedang diputar")
-    }
+    val talkBackDesc = if (screenReaderEnabled) {
+        buildString {
+            append(song.title)
+            if (!canOpenChannel) append(", ${song.artist}")
+            if (song.duration.isNotBlank() && song.duration != "00:00") append(", ${song.duration}")
+            if (isCurrentPlaying) append(", sedang diputar")
+        }
+    } else ""
 
     Row(
         modifier = modifier
@@ -92,11 +98,14 @@ fun SongItemRow(
             .clip(RoundedCornerShape(10.dp))
             .background(if (isCurrentPlaying) PrimaryPurple.copy(alpha = 0.12f) else Color.Transparent)
             .then(
-                if (!canOpenChannel) {
+                if (!screenReaderEnabled) {
+                    // Saat TalkBack mati, seluruh baris lagu selalu bisa disentuh langsung agar responsif
+                    Modifier.clickable { onClick() }
+                } else if (!canOpenChannel) {
                     Modifier
                         .clickable(role = Role.Button) { onClick() }
-                        .semantics(mergeDescendants = true) {
-                            contentDescription = talkBackDescription
+                        .talkBackSemantics(enabled = true, mergeDescendants = true) {
+                            contentDescription = talkBackDesc
                         }
                 } else {
                     Modifier
@@ -112,10 +121,10 @@ fun SongItemRow(
                 .clip(RoundedCornerShape(8.dp))
                 .background(DarkSurfaceElevated)
                 .then(
-                    if (canOpenChannel) {
+                    if (screenReaderEnabled && canOpenChannel) {
                         Modifier
                             .clickable { onClick() }
-                            .clearAndSetSemantics {}
+                            .talkBackClearSemantics(enabled = true)
                     } else Modifier
                 ),
             contentAlignment = Alignment.Center
@@ -150,13 +159,13 @@ fun SongItemRow(
                 fontWeight = if (isCurrentPlaying) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = if (canOpenChannel) {
+                modifier = if (screenReaderEnabled && canOpenChannel) {
                     Modifier
                         .fillMaxWidth()
                         .clickable(role = Role.Button) { onClick() }
-                        .semantics {
+                        .talkBackSemantics(enabled = true) {
                             role = Role.Button
-                            contentDescription = talkBackDescription
+                            contentDescription = talkBackDesc
                         }
                 } else {
                     Modifier
@@ -168,8 +177,8 @@ fun SongItemRow(
                         modifier = Modifier
                             .weight(1f, fill = false)
                             .clip(RoundedCornerShape(6.dp))
-                            .clickable(role = Role.Button) { onChannelClick?.invoke() }
-                            .semantics(mergeDescendants = true) {
+                            .clickable(role = talkBackRole(screenReaderEnabled)) { onChannelClick?.invoke() }
+                            .talkBackSemantics(enabled = screenReaderEnabled, mergeDescendants = true) {
                                 role = Role.Button
                                 contentDescription = "Channel ${song.artist}"
                             }
@@ -223,7 +232,7 @@ fun SongItemRow(
         if (song.isDownloaded) {
             Icon(
                 imageVector = Icons.Default.CheckCircle,
-                contentDescription = "Tersimpan offline",
+                contentDescription = talkBackDescription(screenReaderEnabled, "Tersimpan offline"),
                 tint = SuccessGreen,
                 modifier = Modifier
                     .size(20.dp)
@@ -239,7 +248,7 @@ fun SongItemRow(
             ) {
                 Icon(
                     imageVector = Icons.Default.MoreVert,
-                    contentDescription = "Opsi",
+                    contentDescription = talkBackDescription(screenReaderEnabled, "Opsi"),
                     tint = TextSecondary,
                     modifier = Modifier.size(20.dp)
                 )

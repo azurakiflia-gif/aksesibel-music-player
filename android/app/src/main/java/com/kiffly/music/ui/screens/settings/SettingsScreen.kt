@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,7 +21,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Folder
@@ -31,6 +34,7 @@ import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -73,6 +77,9 @@ import com.kiffly.music.ui.theme.SuccessGreen
 import com.kiffly.music.ui.theme.TextMuted
 import com.kiffly.music.ui.theme.TextPrimary
 import com.kiffly.music.ui.theme.TextSecondary
+import com.kiffly.music.ui.util.LocalScreenReaderEnabled
+import com.kiffly.music.ui.util.talkBackRole
+import com.kiffly.music.ui.util.talkBackSemantics
 import com.kiffly.music.ui.viewmodel.AppUpdateUiState
 import com.kiffly.music.ui.viewmodel.SettingsViewModel
 
@@ -90,7 +97,14 @@ fun SettingsScreen(
     val isClearingCache by viewModel.isClearingCache.collectAsState()
     val cacheStatusMessage by viewModel.cacheStatusMessage.collectAsState()
     val updateState by viewModel.updateState.collectAsState()
+    val aiServerUrl by viewModel.aiServerUrl.collectAsState()
+    val aiServerStatusMessage by viewModel.aiServerStatusMessage.collectAsState()
+    val isCheckingAiServer by viewModel.isCheckingAiServer.collectAsState()
+    var showAiServerDialog by remember { mutableStateOf(false) }
+    var aiServerInput by remember(aiServerUrl) { mutableStateOf(aiServerUrl) }
+    var showChangelogDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val screenReaderEnabled = LocalScreenReaderEnabled.current
 
     LaunchedEffect(Unit) {
         viewModel.calculateStorageUsage()
@@ -511,7 +525,7 @@ fun SettingsScreen(
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .semantics {
+                        .talkBackSemantics(screenReaderEnabled) {
                             contentDescription = "Bersihkan cache, $cacheSize"
                         }
                 ) {
@@ -614,7 +628,7 @@ fun SettingsScreen(
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .semantics {
+                        .talkBackSemantics(screenReaderEnabled) {
                             contentDescription = "Periksa pembaruan aplikasi"
                         }
                 ) {
@@ -635,7 +649,248 @@ fun SettingsScreen(
                         fontSize = 13.sp
                     )
                 }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Button(
+                    onClick = { showChangelogDialog = true },
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceCard),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .talkBackSemantics(screenReaderEnabled) {
+                            contentDescription = "Lihat fitur terbaru versi ${viewModel.currentVersionName}"
+                        }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = null,
+                        tint = PrimaryPurpleLight,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Apa yang Baru (v${viewModel.currentVersionName})",
+                        color = TextPrimary,
+                        fontSize = 13.sp
+                    )
+                }
             }
+        }
+
+        if (showChangelogDialog) {
+            AlertDialog(
+                onDismissRequest = { showChangelogDialog = false },
+                containerColor = DarkSurfaceElevated,
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = null,
+                            tint = CyanAccent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Fitur Baru v${viewModel.currentVersionName}",
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                },
+                text = {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        com.kiffly.music.player.AppUpdateManager.CURRENT_VERSION_HIGHLIGHTS.forEach { (judul, ket) ->
+                            Row(verticalAlignment = Alignment.Top) {
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = CyanAccent,
+                                    modifier = Modifier
+                                        .padding(top = 2.dp)
+                                        .size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column {
+                                    Text(
+                                        text = judul,
+                                        color = TextPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = ket,
+                                        color = TextSecondary,
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = { showChangelogDialog = false },
+                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryPurple)
+                    ) {
+                        Text("Tutup", color = Color.White)
+                    }
+                }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // 4c. Server AI Pemisah Vokal (Demucs / MDX-Net)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = DarkSurfaceElevated)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(PrimaryPurple.copy(alpha = 0.15f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = null,
+                            tint = PrimaryPurpleLight,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(14.dp))
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Server AI Pemisah Vokal",
+                            color = TextPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = aiServerUrl,
+                            color = TextSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+
+                if (!aiServerStatusMessage.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = aiServerStatusMessage!!,
+                        color = if (aiServerStatusMessage!!.startsWith("Terhubung")) SuccessGreen else Color(0xFFFF8A80),
+                        fontSize = 12.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            aiServerInput = aiServerUrl
+                            showAiServerDialog = true
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceCard),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .talkBackSemantics(screenReaderEnabled) { contentDescription = "Ubah alamat server AI" }
+                    ) {
+                        Text("Ubah URL", color = TextPrimary, fontSize = 12.sp)
+                    }
+
+                    Button(
+                        onClick = { viewModel.checkAiServerConnection() },
+                        enabled = !isCheckingAiServer,
+                        colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceCard),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .talkBackSemantics(screenReaderEnabled) { contentDescription = "Cek koneksi server AI" }
+                    ) {
+                        Text(
+                            text = if (isCheckingAiServer) "Mengecek..." else "Cek Koneksi",
+                            color = CyanAccent,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+        }
+
+        if (showAiServerDialog) {
+            AlertDialog(
+                onDismissRequest = { showAiServerDialog = false },
+                containerColor = DarkSurfaceElevated,
+                title = {
+                    Text("Alamat Server AI", color = TextPrimary, fontWeight = FontWeight.Bold)
+                },
+                text = {
+                    Column {
+                        Text(
+                            text = "Masukkan alamat server backend lokal (mis. http://192.168.x.x:8000) atau Hugging Face Spaces Anda.",
+                            color = TextSecondary,
+                            fontSize = 12.sp
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = aiServerInput,
+                            onValueChange = { aiServerInput = it },
+                            singleLine = true,
+                            placeholder = { Text("https://...hf.space/", color = TextMuted) },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary,
+                                focusedBorderColor = CyanAccent,
+                                unfocusedBorderColor = TextMuted
+                            )
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            viewModel.setAiServerUrl(aiServerInput)
+                            showAiServerDialog = false
+                            Toast.makeText(context, "Alamat server AI disimpan", Toast.LENGTH_SHORT).show()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryPurple)
+                    ) {
+                        Text("Simpan", color = Color.White)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showAiServerDialog = false }) {
+                        Text("Batal", color = TextSecondary)
+                    }
+                }
+            )
         }
 
         Spacer(modifier = Modifier.height(12.dp))
@@ -722,7 +977,7 @@ fun SettingsScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
                         .background(DarkSurfaceCard)
-                        .clickable(role = Role.Button) {
+                        .clickable(role = talkBackRole(screenReaderEnabled)) {
                             try {
                                 val waUrl = "https://wa.me/6281917256151?text=" +
                                     Uri.encode("Halo Kiflly Musik, saya ingin melaporkan masalah pada aplikasi Aksesibel Music Player:")
@@ -736,7 +991,7 @@ fun SettingsScreen(
                                 ).show()
                             }
                         }
-                        .semantics(mergeDescendants = true) {
+                        .talkBackSemantics(screenReaderEnabled, mergeDescendants = true) {
                             role = Role.Button
                             contentDescription = "WhatsApp 081917256151"
                         }
@@ -773,7 +1028,7 @@ fun SettingsScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
                         .background(DarkSurfaceCard)
-                        .clickable(role = Role.Button) {
+                        .clickable(role = talkBackRole(screenReaderEnabled)) {
                             try {
                                 val emailIntent = Intent(Intent.ACTION_SENDTO).apply {
                                     data = Uri.parse("mailto:zulkifli94@gmail.com")
@@ -788,7 +1043,7 @@ fun SettingsScreen(
                                 ).show()
                             }
                         }
-                        .semantics(mergeDescendants = true) {
+                        .talkBackSemantics(screenReaderEnabled, mergeDescendants = true) {
                             role = Role.Button
                             contentDescription = "Email zulkifli94@gmail.com"
                         }

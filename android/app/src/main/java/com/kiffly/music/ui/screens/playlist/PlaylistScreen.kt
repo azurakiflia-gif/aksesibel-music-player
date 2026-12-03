@@ -63,6 +63,11 @@ import com.kiffly.music.ui.theme.PrimaryPurple
 import com.kiffly.music.ui.theme.TextMuted
 import com.kiffly.music.ui.theme.TextPrimary
 import com.kiffly.music.ui.theme.TextSecondary
+import com.kiffly.music.ui.util.LocalScreenReaderEnabled
+import com.kiffly.music.ui.util.talkBackDescription
+import com.kiffly.music.ui.util.talkBackHeading
+import com.kiffly.music.ui.util.talkBackRole
+import com.kiffly.music.ui.util.talkBackSemantics
 import com.kiffly.music.ui.viewmodel.MusicViewModel
 
 @Composable
@@ -72,6 +77,7 @@ fun PlaylistScreen(
 ) {
     val playlists by viewModel.playlistsWithCount.collectAsState()
     val context = LocalContext.current
+    val screenReaderEnabled = LocalScreenReaderEnabled.current
     var showCreateDialog by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
     var playlistToDelete by remember { mutableStateOf<PlaylistWithCount?>(null) }
@@ -159,7 +165,7 @@ fun PlaylistScreen(
                 containerColor = PrimaryPurple,
                 contentColor = Color.White
             ) {
-                Icon(imageVector = Icons.Default.Add, contentDescription = "Buat Playlist Baru")
+                Icon(imageVector = Icons.Default.Add, contentDescription = talkBackDescription(screenReaderEnabled, "Buat Playlist Baru"))
             }
         },
         containerColor = DarkBackground
@@ -185,7 +191,7 @@ fun PlaylistScreen(
                 fontSize = 24.sp,
                 fontWeight = FontWeight.Bold,
                 color = TextPrimary,
-                modifier = Modifier.semantics { heading() }
+                modifier = Modifier.talkBackHeading(screenReaderEnabled)
             )
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -251,13 +257,14 @@ fun PlaylistItemRow(
     onClick: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val screenReaderEnabled = LocalScreenReaderEnabled.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(DarkSurfaceElevated)
-            .clickable(role = Role.Button) { onClick() }
-            .semantics(mergeDescendants = true) {
+            .clickable(role = talkBackRole(screenReaderEnabled)) { onClick() }
+            .talkBackSemantics(screenReaderEnabled, mergeDescendants = true) {
                 contentDescription = "${playlist.name}, ${playlist.songCount} lagu"
             }
             .padding(14.dp),

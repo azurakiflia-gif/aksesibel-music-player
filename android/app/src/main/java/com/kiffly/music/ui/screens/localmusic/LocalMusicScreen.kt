@@ -85,6 +85,10 @@ import com.kiffly.music.ui.theme.PrimaryPurple
 import com.kiffly.music.ui.theme.TextMuted
 import com.kiffly.music.ui.theme.TextPrimary
 import com.kiffly.music.ui.theme.TextSecondary
+import com.kiffly.music.ui.util.LocalScreenReaderEnabled
+import com.kiffly.music.ui.util.talkBackHeading
+import com.kiffly.music.ui.util.talkBackRole
+import com.kiffly.music.ui.util.talkBackSemantics
 import com.kiffly.music.ui.viewmodel.MusicViewModel
 
 @Composable
@@ -93,6 +97,7 @@ fun LocalMusicScreen(
     onNavigate: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val screenReaderEnabled = LocalScreenReaderEnabled.current
     val folders by viewModel.localFolders.collectAsState()
     val selectedCategory by viewModel.selectedCategory.collectAsState()
     val selectedFolder by viewModel.selectedFolder.collectAsState()
@@ -158,7 +163,7 @@ fun LocalMusicScreen(
                         .size(40.dp)
                         .clip(CircleShape)
                         .background(DarkSurfaceElevated)
-                        .semantics {
+                        .talkBackSemantics(screenReaderEnabled) {
                             contentDescription = "Kembali ke daftar folder ${selectedCategory?.title ?: ""}"
                         }
                 ) {
@@ -179,7 +184,7 @@ fun LocalMusicScreen(
                         color = TextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.semantics { heading() }
+                        modifier = Modifier.talkBackHeading(screenReaderEnabled)
                     )
                     Text(
                         text = "${selectedFolder!!.songs.size} file audio • ${selectedCategory?.title ?: "Lokal"}",
@@ -200,7 +205,7 @@ fun LocalMusicScreen(
                         .size(40.dp)
                         .clip(CircleShape)
                         .background(DarkSurfaceElevated)
-                        .semantics {
+                        .talkBackSemantics(screenReaderEnabled) {
                             contentDescription = "Kembali ke pilihan kategori folder"
                         }
                 ) {
@@ -219,7 +224,7 @@ fun LocalMusicScreen(
                         fontSize = 19.sp,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary,
-                        modifier = Modifier.semantics { heading() }
+                        modifier = Modifier.talkBackHeading(screenReaderEnabled)
                     )
                     val catFolders = foldersByCategory[selectedCategory] ?: emptyList()
                     Text(
@@ -250,7 +255,7 @@ fun LocalMusicScreen(
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary,
-                        modifier = Modifier.semantics { heading() }
+                        modifier = Modifier.talkBackHeading(screenReaderEnabled)
                     )
                 }
 
@@ -262,7 +267,7 @@ fun LocalMusicScreen(
                                 .size(42.dp)
                                 .clip(CircleShape)
                                 .background(DarkSurfaceElevated)
-                                .semantics {
+                                .talkBackSemantics(screenReaderEnabled) {
                                     contentDescription = "Tambah folder ke playlist"
                                 }
                         ) {
@@ -287,7 +292,7 @@ fun LocalMusicScreen(
                             .size(42.dp)
                             .clip(CircleShape)
                             .background(DarkSurfaceElevated)
-                            .semantics {
+                            .talkBackSemantics(screenReaderEnabled) {
                                 contentDescription = "Pindai ulang folder lokal"
                             }
                     ) {
@@ -327,7 +332,7 @@ fun LocalMusicScreen(
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary,
-                        modifier = Modifier.semantics { heading() }
+                        modifier = Modifier.talkBackHeading(screenReaderEnabled)
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
@@ -341,7 +346,7 @@ fun LocalMusicScreen(
                         onClick = { permissionLauncher.launch(permissionToRequest) },
                         colors = ButtonDefaults.buttonColors(containerColor = PrimaryPurple),
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.semantics {
+                        modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
                             role = Role.Button
                             contentDescription = "Berikan izin membaca audio perangkat"
                         }
@@ -407,7 +412,7 @@ fun LocalMusicScreen(
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .semantics {
+                    .talkBackSemantics(screenReaderEnabled) {
                         role = Role.Button
                         contentDescription = "Putar semua (${folder.songs.size} lagu)"
                     }
@@ -435,7 +440,7 @@ fun LocalMusicScreen(
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .semantics {
+                    .talkBackSemantics(screenReaderEnabled) {
                         role = Role.Button
                         contentDescription = "Tambah folder ${folder.name} ke playlist"
                     }
@@ -474,11 +479,11 @@ fun LocalMusicScreen(
                                 if (isThisSongPlaying) PrimaryPurple.copy(alpha = 0.2f)
                                 else DarkSurfaceElevated
                             )
-                            .clickable(role = Role.Button) {
+                            .clickable(role = talkBackRole(screenReaderEnabled)) {
                                 viewModel.playLocalFolder(folder, startIndex = index)
                                 onNavigate(Screen.NowPlaying.route)
                             }
-                            .semantics(mergeDescendants = true) {
+                            .talkBackSemantics(screenReaderEnabled, mergeDescendants = true) {
                                 role = Role.Button
                                 contentDescription = "${song.title}, ${song.artist}${if (song.duration != "00:00") ", ${song.duration}" else ""}${if (isThisSongPlaying) ", sedang diputar" else ""}"
                             }
@@ -527,7 +532,7 @@ fun LocalMusicScreen(
                             Box {
                                 IconButton(
                                     onClick = { songMenuExpanded = true },
-                                    modifier = Modifier.semantics {
+                                    modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
                                         contentDescription = "Opsi"
                                     }
                                 ) {
@@ -686,11 +691,11 @@ fun LocalMusicScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
-                                    .clickable(role = Role.Button) {
+                                    .clickable(role = talkBackRole(screenReaderEnabled)) {
                                         showFolderPickerDialog = false
                                         folderForPlaylist = folder
                                     }
-                                    .semantics(mergeDescendants = true) {
+                                    .talkBackSemantics(screenReaderEnabled, mergeDescendants = true) {
                                         role = Role.Button
                                         contentDescription = "Folder ${folder.name}, ${folder.songs.size} lagu"
                                     }
@@ -801,13 +806,14 @@ fun CategoryCardItem(
     icon: ImageVector,
     onClick: () -> Unit
 ) {
+    val screenReaderEnabled = LocalScreenReaderEnabled.current
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(DarkSurfaceElevated)
-            .clickable(role = Role.Button) { onClick() }
-            .semantics(mergeDescendants = true) {
+            .clickable(role = talkBackRole(screenReaderEnabled)) { onClick() }
+            .talkBackSemantics(screenReaderEnabled, mergeDescendants = true) {
                 role = Role.Button
                 contentDescription = "$title, $folderCount folder, $songCount lagu"
             }
@@ -867,6 +873,7 @@ fun FolderCardItem(
     onClick: () -> Unit,
     onAddToPlaylistClick: () -> Unit
 ) {
+    val screenReaderEnabled = LocalScreenReaderEnabled.current
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -882,8 +889,8 @@ fun FolderCardItem(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(10.dp))
-                    .clickable(role = Role.Button) { onClick() }
-                    .semantics(mergeDescendants = true) {
+                    .clickable(role = talkBackRole(screenReaderEnabled)) { onClick() }
+                    .talkBackSemantics(screenReaderEnabled, mergeDescendants = true) {
                         role = Role.Button
                         contentDescription = "${folder.name}, ${folder.songs.size} lagu"
                     }
@@ -945,7 +952,7 @@ fun FolderCardItem(
 
             IconButton(
                 onClick = onAddToPlaylistClick,
-                modifier = Modifier.semantics {
+                modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
                     contentDescription = "Tambah folder ${folder.name} ke playlist"
                 }
             ) {

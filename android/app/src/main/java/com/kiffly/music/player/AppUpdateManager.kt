@@ -8,11 +8,17 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+
+data class ReleaseChangelogSection(
+    val versionName: String,
+    val bullets: List<String>
+)
 
 data class AppUpdateInfo(
     val versionName: String,
@@ -20,7 +26,8 @@ data class AppUpdateInfo(
     val releaseNotes: String,
     val apkDownloadUrl: String,
     val fileName: String,
-    val sizeBytes: Long
+    val sizeBytes: Long,
+    val changelogSections: List<ReleaseChangelogSection> = emptyList()
 )
 
 sealed class UpdateCheckResult {
@@ -33,7 +40,19 @@ object AppUpdateManager {
 
     private const val LATEST_RELEASE_API =
         "https://api.github.com/repos/azurakiflia-gif/aksesibel-music-player/releases/latest"
+    private const val RELEASES_LIST_API =
+        "https://api.github.com/repos/azurakiflia-gif/aksesibel-music-player/releases?per_page=8"
     private const val UPDATES_DIR = "updates"
+
+    val CURRENT_VERSION_HIGHLIGHTS: List<Pair<String, String>> = listOf(
+        "Pemisah Vokal & Instrumen AI (37 Model)" to "Hapus vokal atau pisahkan Drum, Bass, Gitar, hingga 6 stem langsung dari menu pemutar tanpa perlu isi token.",
+        "Putar & Progres Unduh di Jendela Vocal Remover" to "Pratinjau hasil vokal/karaoke langsung di dialog pemisahan disertai indikator persentase & MB unduhan.",
+        "Nada Suara Jernih Bebas Pecah (Float32 Phase Vocoder)" to "Pengaturan naik/turun nada musik kini memakai pemroses khusus musik agar vokal dan instrumen tetap halus.",
+        "Menu Channel Muat Semua Konten Otomatis" to "Gulir daftar video di menu Channel untuk memuat seluruh koleksi video channel secara bertahap.",
+        "Tambah Folder ke Playlist di Tab Lokal" to "Tambahkan 1 folder lagu lokal sekaligus atau per lagu ke playlist langsung dari dalam tab Lokal.",
+        "Aksesibilitas Adaptif & Responsif" to "Fitur TalkBack aktif otomatis saat pembaca layar menyala dan nonaktif saat pembaca layar dimatikan agar sentuhan tetap responsif.",
+        "Cek & Pasang Pembaruan Otomatis" to "Notifikasi otomatis saat ada versi terbaru beserta daftar fitur baru sebelum mengunduh."
+    )
 
     fun getCurrentVersionName(context: Context): String {
         return try {
@@ -47,6 +66,42 @@ object AppUpdateManager {
 
     suspend fun checkLatestRelease(context: Context): UpdateCheckResult = withContext(Dispatchers.IO) {
         try {
+            val currentVersion = getCurrentVersionName(context)
+            val listConn = openWithRedirects(RELEASES_LIST_API, acceptJson = true)
+            val listCode = listConn.responseCode
+            if (listCode in 200..299) {
+                val listBody = listConn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                listConn.disconnect()
+                val arr = runCatching { JSONArray(listBody) }.getOrNull()
+                if (arr != null && arr.length() > 0) {
+                    var latestObj: JSONObject? = null
+                    val sections = mutableListOf<ReleaseChangelogSection>()
+
+                    for (i in 0 until arr.length()) {
+                        val rel = arr.optJSONObject(i) ?: continue
+                        if (rel.optBoolean("draft", false) || rel.optBoolean("prerelease", false)) continue
+                        val tag = rel.optString("tag_name", "").trim()
+                        if (tag.isBlank()) continue
+                        val ver = tag.removePrefix("v").removePrefix("V").trim()
+                        if (!isNewerVersion(ver, currentVersion)) continue
+
+                        val bullets = parseChangelogBullets(rel.optString("body", ""))
+                        if (bullets.isNotEmpty()) {
+                            sections.add(ReleaseChangelogSection(versionName = ver, bullets = bullets))
+                        }
+                        if (latestObj == null && hasApkAsset(rel)) {
+                            latestObj = rel
+                        }
+                    }
+
+                    val target = latestObj ?: return@withContext UpdateCheckResult.UpToDate
+                    return@withContext buildUpdateAvailableFromJson(target, sections)
+                }
+            } else {
+                listConn.disconnect()
+            }
+
+            // Fallback to single /releases/latest endpoint
             val connection = openWithRedirects(LATEST_RELEASE_API, acceptJson = true)
             val code = connection.responseCode
             if (code == HttpURLConnection.HTTP_NOT_FOUND) {
@@ -68,49 +123,94 @@ object AppUpdateManager {
             }
 
             val remoteVersion = tagName.removePrefix("v").removePrefix("V").trim()
-            val currentVersion = getCurrentVersionName(context)
             if (!isNewerVersion(remoteVersion, currentVersion)) {
                 return@withContext UpdateCheckResult.UpToDate
             }
 
-            val assets = json.optJSONArray("assets")
-            var apkUrl = ""
-            var apkName = "Aksesibel_Music_Player_v$remoteVersion.apk"
-            var apkSize = 0L
-
-            if (assets != null) {
-                for (i in 0 until assets.length()) {
-                    val asset = assets.optJSONObject(i) ?: continue
-                    val name = asset.optString("name", "")
-                    if (name.endsWith(".apk", ignoreCase = true)) {
-                        apkUrl = asset.optString("browser_download_url", "")
-                        if (name.isNotBlank()) apkName = name
-                        apkSize = asset.optLong("size", 0L)
-                        break
-                    }
-                }
+            val bullets = parseChangelogBullets(json.optString("body", ""))
+            val sections = if (bullets.isNotEmpty()) {
+                listOf(ReleaseChangelogSection(versionName = remoteVersion, bullets = bullets))
+            } else {
+                emptyList()
             }
-
-            if (apkUrl.isBlank()) {
-                return@withContext UpdateCheckResult.Error("File APK belum tersedia di rilis terbaru.")
-            }
-
-            val releaseName = json.optString("name", "").ifBlank { "Versi $remoteVersion" }
-            val releaseNotes = json.optString("body", "").trim()
-
-            UpdateCheckResult.UpdateAvailable(
-                AppUpdateInfo(
-                    versionName = remoteVersion,
-                    releaseName = releaseName,
-                    releaseNotes = releaseNotes,
-                    apkDownloadUrl = apkUrl,
-                    fileName = apkName,
-                    sizeBytes = apkSize
-                )
-            )
+            buildUpdateAvailableFromJson(json, sections)
         } catch (e: Exception) {
             UpdateCheckResult.Error(e.localizedMessage ?: "Tidak dapat terhubung ke server pembaruan.")
         }
+    }
+
+    private fun hasApkAsset(json: JSONObject): Boolean {
+        val assets = json.optJSONArray("assets") ?: return false
+        for (i in 0 until assets.length()) {
+            val name = assets.optJSONObject(i)?.optString("name", "").orEmpty()
+            if (name.endsWith(".apk", ignoreCase = true)) return true
+        }
+        return false
+    }
+
+    private fun buildUpdateAvailableFromJson(
+        json: JSONObject,
+        sections: List<ReleaseChangelogSection>
+    ): UpdateCheckResult {
+        val tagName = json.optString("tag_name", "").trim()
+        val remoteVersion = tagName.removePrefix("v").removePrefix("V").trim()
+        val assets = json.optJSONArray("assets")
+        var apkUrl = ""
+        var apkName = "Aksesibel_Music_Player_v$remoteVersion.apk"
+        var apkSize = 0L
+
+        if (assets != null) {
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                val name = asset.optString("name", "")
+                if (name.endsWith(".apk", ignoreCase = true)) {
+                    apkUrl = asset.optString("browser_download_url", "")
+                    if (name.isNotBlank()) apkName = name
+                    apkSize = asset.optLong("size", 0L)
+                    break
+                }
+            }
+        }
+
+        if (apkUrl.isBlank()) {
+            return UpdateCheckResult.Error("File APK belum tersedia di rilis terbaru.")
+        }
+
+        val releaseName = json.optString("name", "").ifBlank { "Versi $remoteVersion" }
+        val releaseNotes = json.optString("body", "").trim()
+
+        return UpdateCheckResult.UpdateAvailable(
+            AppUpdateInfo(
+                versionName = remoteVersion,
+                releaseName = releaseName,
+                releaseNotes = releaseNotes,
+                apkDownloadUrl = apkUrl,
+                fileName = apkName,
+                sizeBytes = apkSize,
+                changelogSections = sections
+            )
+        )
+    }
+
+    private fun parseChangelogBullets(rawBody: String): List<String> {
+        if (rawBody.isBlank()) return emptyList()
+        return rawBody.lines()
+            .map { line ->
+                line.trim()
+                    .removePrefix("- ")
+                    .removePrefix("* ")
+                    .removePrefix("• ")
+                    .replace(Regex("^#+\\s*"), "")
+                    .replace("**", "")
+                    .replace("`", "")
+                    .trim()
+            }
+            .filter { line ->
+                line.isNotBlank() &&
+                    !line.startsWith("http://") &&
+                    !line.startsWith("https://") &&
+                    !line.startsWith("Pembaruan v", ignoreCase = true)
+            }
     }
 
     suspend fun downloadApk(

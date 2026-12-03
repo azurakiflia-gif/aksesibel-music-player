@@ -35,11 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -49,6 +45,11 @@ import com.kiffly.music.ui.theme.PrimaryPurple
 import com.kiffly.music.ui.theme.TextMuted
 import com.kiffly.music.ui.theme.TextPrimary
 import com.kiffly.music.ui.theme.TextSecondary
+import com.kiffly.music.ui.util.LocalScreenReaderEnabled
+import com.kiffly.music.ui.util.talkBackClearSemantics
+import com.kiffly.music.ui.util.talkBackDescription
+import com.kiffly.music.ui.util.talkBackRole
+import com.kiffly.music.ui.util.talkBackSemantics
 
 @Composable
 fun MiniPlayer(
@@ -61,6 +62,7 @@ fun MiniPlayer(
     onExpandClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val screenReaderEnabled = LocalScreenReaderEnabled.current
     AnimatedVisibility(
         visible = currentSong != null,
         enter = slideInVertically { it },
@@ -77,8 +79,8 @@ fun MiniPlayer(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 4.dp)
-                .clickable(role = Role.Button) { onExpandClick() }
-                .semantics {
+                .clickable(role = talkBackRole(screenReaderEnabled)) { onExpandClick() }
+                .talkBackSemantics(enabled = screenReaderEnabled) {
                     contentDescription = "${currentSong.title}, ${currentSong.artist}"
                 },
             shape = RoundedCornerShape(12.dp),
@@ -150,7 +152,7 @@ fun MiniPlayer(
                     ) {
                         Icon(
                             imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = if (isPlaying) "Jeda" else "Putar",
+                            contentDescription = talkBackDescription(screenReaderEnabled, if (isPlaying) "Jeda" else "Putar"),
                             tint = PrimaryPurple,
                             modifier = Modifier.size(24.dp)
                         )
@@ -165,20 +167,20 @@ fun MiniPlayer(
                     ) {
                         Icon(
                             imageVector = Icons.Default.SkipNext,
-                            contentDescription = "Berikutnya",
+                            contentDescription = talkBackDescription(screenReaderEnabled, "Berikutnya"),
                             tint = TextPrimary,
                             modifier = Modifier.size(26.dp)
                         )
                     }
                 }
 
-                // Progress Bar (cleared from TalkBack live tree to avoid periodic speech)
+                // Progress Bar (cleared from TalkBack live tree only when screen reader is active)
                 LinearProgressIndicator(
                     progress = progress,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(2.5.dp)
-                        .clearAndSetSemantics {},
+                        .talkBackClearSemantics(enabled = screenReaderEnabled),
                     color = PrimaryPurple,
                     trackColor = TextMuted.copy(alpha = 0.2f)
                 )

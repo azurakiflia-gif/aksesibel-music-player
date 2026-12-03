@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from .config import settings
-from .routers import search, info, download
+from .routers import search, info, download, separate
 
 app = FastAPI(
     title="KIFFLY MUSIC API",
@@ -23,6 +23,7 @@ app.add_middleware(
 app.include_router(search.router)
 app.include_router(info.router)
 app.include_router(download.router)
+app.include_router(separate.router)
 
 # Mount downloads directory
 app.mount("/downloads", StaticFiles(directory=str(settings.download_dir)), name="downloads")

@@ -11,12 +11,15 @@ import com.kiffly.music.data.local.dao.PlaylistWithCount
 import com.kiffly.music.data.local.entities.PlaylistEntity
 import com.kiffly.music.data.model.RepeatMode
 import com.kiffly.music.data.model.Song
+import com.kiffly.music.data.remote.dto.StemResultDto
 import com.kiffly.music.data.remote.dto.VideoDataDto
 import com.kiffly.music.data.repository.DownloadRepository
 import com.kiffly.music.data.repository.MusicRepository
+import com.kiffly.music.player.AiSeparationUiState
 import com.kiffly.music.player.CacheState
 import com.kiffly.music.player.EqBandState
 import com.kiffly.music.player.EqPresetOption
+import com.kiffly.music.player.MvsepModelOption
 import com.kiffly.music.player.PlaybackManager
 import com.kiffly.music.player.PlayerSource
 import com.kiffly.music.player.QueueManager
@@ -148,6 +151,214 @@ class MusicViewModel(
     val pitchFactor: StateFlow<Float> = playbackManager.pitchFactor
     val harmonicAnalysis: StateFlow<com.kiffly.music.player.SongHarmonicAnalysis?> = playbackManager.harmonicAnalysis
     val isAnalyzingHarmony: StateFlow<Boolean> = playbackManager.isAnalyzingHarmony
+
+    // AI Vocal & Stem Separation (Demucs / MDX-Net)
+    data class StemDownloadProgress(
+        val stemId: String,
+        val label: String,
+        val action: String,
+        val percent: Int,
+        val downloadedBytes: Long,
+        val totalBytes: Long
+    )
+
+    private val _aiSeparationState = MutableStateFlow<AiSeparationUiState>(AiSeparationUiState.Idle)
+    val aiSeparationState: StateFlow<AiSeparationUiState> = _aiSeparationState.asStateFlow()
+
+    private val _stemDownloadProgress = MutableStateFlow<StemDownloadProgress?>(null)
+    val stemDownloadProgress: StateFlow<StemDownloadProgress?> = _stemDownloadProgress.asStateFlow()
+
+    private var aiSeparationJob: Job? = null
+
+    fun getAiServerUrl(): String = downloadRepository.apiClient.aiServerUrl
+
+    fun setAiServerUrl(url: String) {
+        downloadRepository.apiClient.aiServerUrl = url
+    }
+
+    fun getMvsepToken(): String = downloadRepository.apiClient.mvsepApiToken
+
+    fun setMvsepToken(token: String) {
+        downloadRepository.apiClient.mvsepApiToken = token
+    }
+
+    fun startMvsepSeparation(song: Song, model: MvsepModelOption, outputFormatCode: String = "0") {
+        aiSeparationJob?.cancel()
+        _aiSeparationState.value = AiSeparationUiState.Running(
+            step = "Menyiapkan unggahan ke MVSEP...",
+            progress = 5f,
+            engineUsed = "MVSEP • ${model.name}"
+        )
+        aiSeparationJob = viewModelScope.launch {
+            val result = downloadRepository.aiSeparatorManager.separateWithMvsep(
+                song = song,
+                model = model,
+                outputFormatCode = outputFormatCode
+            ) { step, progress, engineUsed ->
+                _aiSeparationState.value = AiSeparationUiState.Running(
+                    step = step,
+                    progress = progress,
+                    engineUsed = engineUsed
+                )
+            }
+            result.onSuccess { job ->
+                _aiSeparationState.value = AiSeparationUiState.Completed(baseSong = song, job = job)
+            }.onFailure { err ->
+                _aiSeparationState.value = AiSeparationUiState.Error(
+                    err.message ?: "Gagal memisahkan audio di MVSEP"
+                )
+            }
+        }
+    }
+
+    fun startAiSeparation(song: Song, engine: String, mode: String) {
+        aiSeparationJob?.cancel()
+        _aiSeparationState.value = AiSeparationUiState.Running(
+            step = "Menghubungkan ke server AI...",
+            progress = 5f,
+            engineUsed = if (mode == "4stems") "demucs" else engine
+        )
+        aiSeparationJob = viewModelScope.launch {
+            val result = downloadRepository.aiSeparatorManager.separateSong(
+                song = song,
+                engine = engine,
+                mode = mode
+            ) { step, progress, engineUsed ->
+                _aiSeparationState.value = AiSeparationUiState.Running(
+                    step = step,
+                    progress = progress,
+                    engineUsed = engineUsed
+                )
+            }
+            result.onSuccess { job ->
+                _aiSeparationState.value = AiSeparationUiState.Completed(baseSong = song, job = job)
+            }.onFailure { err ->
+                _aiSeparationState.value = AiSeparationUiState.Error(
+                    err.message ?: "Gagal memisahkan audio"
+                )
+            }
+        }
+    }
+
+    fun cancelAiSeparation() {
+        aiSeparationJob?.cancel()
+        viewModelScope.launch(Dispatchers.IO) {
+            downloadRepository.aiSeparatorManager.cancelActiveMvsep()
+        }
+        _aiSeparationState.value = AiSeparationUiState.Idle
+    }
+
+    fun resetAiSeparation() {
+        if (_aiSeparationState.value !is AiSeparationUiState.Running) {
+            _aiSeparationState.value = AiSeparationUiState.Idle
+        }
+    }
+
+    fun playSeparatedStem(
+        stem: StemResultDto,
+        baseSong: Song,
+        jobId: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        viewModelScope.launch {
+            _stemDownloadProgress.value = StemDownloadProgress(
+                stemId = stem.id,
+                label = stem.label,
+                action = "Menyiapkan pratinjau",
+                percent = if (stem.sizeBytes > 0L) 0 else -1,
+                downloadedBytes = 0L,
+                totalBytes = stem.sizeBytes
+            )
+            try {
+                val res = downloadRepository.aiSeparatorManager.downloadStemToCache(jobId, stem) { pct, dl, total ->
+                    _stemDownloadProgress.value = StemDownloadProgress(
+                        stemId = stem.id,
+                        label = stem.label,
+                        action = "Mengunduh pratinjau",
+                        percent = pct,
+                        downloadedBytes = dl,
+                        totalBytes = total
+                    )
+                }
+                res.onSuccess { file ->
+                    val stemSong = Song(
+                        id = "stem_${jobId}_${stem.id}",
+                        title = "${baseSong.title} (${stem.label})",
+                        artist = baseSong.artist,
+                        thumbnailUrl = baseSong.thumbnailUrl,
+                        duration = baseSong.duration,
+                        durationSeconds = baseSong.durationSeconds,
+                        isDownloaded = true,
+                        localFilePath = file.absolutePath
+                    )
+                    playbackManager.playSong(stemSong)
+                    onResult(true, "Memutar ${stem.label}")
+                }.onFailure { err ->
+                    onResult(false, err.message ?: "Gagal memutar stem")
+                }
+            } finally {
+                _stemDownloadProgress.value = null
+            }
+        }
+    }
+
+    fun saveSeparatedStem(
+        stem: StemResultDto,
+        baseSong: Song,
+        jobId: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        viewModelScope.launch {
+            _stemDownloadProgress.value = StemDownloadProgress(
+                stemId = stem.id,
+                label = stem.label,
+                action = "Mengunduh",
+                percent = if (stem.sizeBytes > 0L) 0 else -1,
+                downloadedBytes = 0L,
+                totalBytes = stem.sizeBytes
+            )
+            try {
+                val dl = downloadRepository.aiSeparatorManager.downloadStemToCache(jobId, stem) { pct, dlBytes, total ->
+                    _stemDownloadProgress.value = StemDownloadProgress(
+                        stemId = stem.id,
+                        label = stem.label,
+                        action = "Mengunduh",
+                        percent = pct,
+                        downloadedBytes = dlBytes,
+                        totalBytes = total
+                    )
+                }
+                val cached = dl.getOrElse {
+                    onResult(false, it.message ?: "Gagal mengunduh stem")
+                    return@launch
+                }
+                _stemDownloadProgress.value = StemDownloadProgress(
+                    stemId = stem.id,
+                    label = stem.label,
+                    action = "Menyimpan ke perangkat",
+                    percent = 100,
+                    downloadedBytes = cached.length(),
+                    totalBytes = cached.length()
+                )
+                val saved = downloadRepository.savePreparedAudioFile(
+                    sourceFile = cached,
+                    title = "${baseSong.title} (${stem.label})",
+                    artist = baseSong.artist,
+                    duration = baseSong.duration,
+                    durationSeconds = baseSong.durationSeconds,
+                    thumbnailUrl = baseSong.thumbnailUrl,
+                    uniqueId = "stem_${jobId}_${stem.id}"
+                )
+                saved.onSuccess {
+                    onResult(true, "${stem.label} tersimpan ke Unduhan")
+                }.onFailure { err ->
+                    onResult(false, err.message ?: "Gagal menyimpan file")
+                }
+            } finally {
+                _stemDownloadProgress.value = null
+            }
+        }
+    }
 
     // Equalizer & Volume Booster States
     val isEqEnabled: StateFlow<Boolean> = playbackManager.audioEffectsManager.isEqEnabled

@@ -22,6 +22,9 @@ val releaseStoreFile = resolveSigningProp("RELEASE_STORE_FILE")
 val releaseStorePassword = resolveSigningProp("RELEASE_STORE_PASSWORD")
 val releaseKeyAlias = resolveSigningProp("RELEASE_KEY_ALIAS")
 val releaseKeyPassword = resolveSigningProp("RELEASE_KEY_PASSWORD")
+val defaultMvsepToken = (resolveSigningProp("MVSEP_API_TOKEN") ?: "")
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
 val hasReleaseSigning = !releaseStoreFile.isNullOrBlank() &&
     !releaseStorePassword.isNullOrBlank() &&
     !releaseKeyAlias.isNullOrBlank() &&
@@ -36,9 +39,10 @@ android {
         applicationId = "com.kiffly.music"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.0.3"
+        versionCode = 12
+        versionName = "1.0.4"
 
+        buildConfigField("String", "DEFAULT_MVSEP_TOKEN", "\"$defaultMvsepToken\"")
         resourceConfigurations += listOf("id", "in", "en")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -91,6 +95,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     composeOptions {

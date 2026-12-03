@@ -1,6 +1,7 @@
 package com.kiffly.music.ui.screens.nowplaying
 
 import android.util.Log
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
@@ -56,6 +58,10 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -66,11 +72,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -101,18 +110,28 @@ import androidx.compose.ui.semantics.semantics
 import kotlin.math.abs
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
 import com.kiffly.music.data.model.RepeatMode
+import com.kiffly.music.player.AiSeparationUiState
 import com.kiffly.music.player.CacheState
 import com.kiffly.music.player.PlaybackManager
 import com.kiffly.music.ui.theme.CyanAccent
 import com.kiffly.music.ui.theme.DarkBackground
+import com.kiffly.music.ui.theme.DarkSurfaceCard
 import com.kiffly.music.ui.theme.DarkSurfaceElevated
 import com.kiffly.music.ui.theme.PrimaryPurple
 import com.kiffly.music.ui.theme.PrimaryPurpleLight
+import com.kiffly.music.ui.theme.SuccessGreen
 import com.kiffly.music.ui.theme.TextMuted
 import com.kiffly.music.ui.theme.TextPrimary
 import com.kiffly.music.ui.theme.TextSecondary
+import com.kiffly.music.ui.util.LocalScreenReaderEnabled
+import com.kiffly.music.ui.util.talkBackClearSemantics
+import com.kiffly.music.ui.util.talkBackDescription
+import com.kiffly.music.ui.util.talkBackHeading
+import com.kiffly.music.ui.util.talkBackRole
+import com.kiffly.music.ui.util.talkBackSemantics
 import com.kiffly.music.ui.viewmodel.MusicViewModel
 
 fun formatMs(ms: Long): String {
@@ -157,10 +176,14 @@ fun NowPlayingScreen(
 
     var showQueueSheet by remember { mutableStateOf(false) }
     var showEqSheet by remember { mutableStateOf(false) }
+    var showAiSepDialog by remember { mutableStateOf(false) }
+    val aiSeparationState by viewModel.aiSeparationState.collectAsState()
+    val stemDownloadProgress by viewModel.stemDownloadProgress.collectAsState()
     var isUserDraggingSlider by remember { mutableStateOf(false) }
     var sliderDragValue by remember { mutableFloatStateOf(0f) }
     var menuExpanded by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
+    val screenReaderEnabled = LocalScreenReaderEnabled.current
 
     DisposableEffect(Unit) {
         onDispose {
@@ -188,7 +211,7 @@ fun NowPlayingScreen(
 
     val song = currentSong!!
     val isOnlineYouTube = !song.isDownloaded && !song.id.startsWith("local_")
-    val hasBlockingOverlay = showEqSheet || showQueueSheet || menuExpanded || isExternalOverlayOpen
+    val hasBlockingOverlay = showEqSheet || showQueueSheet || showAiSepDialog || menuExpanded || isExternalOverlayOpen
     val isVideoVisible = isOnlineYouTube && !isAudioOnlyMode
 
     LaunchedEffect(hasBlockingOverlay) {
@@ -226,8 +249,8 @@ fun NowPlayingScreen(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .clickable(role = Role.Button) { onCollapse() }
-                        .semantics {
+                        .clickable(role = talkBackRole(screenReaderEnabled)) { onCollapse() }
+                        .talkBackSemantics(screenReaderEnabled) {
                             role = Role.Button
                             contentDescription = "Tutup pemutar"
                         },
@@ -278,8 +301,8 @@ fun NowPlayingScreen(
                             .size(36.dp)
                             .clip(RoundedCornerShape(18.dp))
                             .background(DarkSurfaceElevated.copy(alpha = 0.85f))
-                            .clickable(role = Role.Button) { showQueueSheet = true }
-                            .semantics {
+                            .clickable(role = talkBackRole(screenReaderEnabled)) { showQueueSheet = true }
+                            .talkBackSemantics(screenReaderEnabled) {
                                 role = Role.Button
                                 contentDescription = "Antrean (${queue.size})"
                             },
@@ -303,8 +326,8 @@ fun NowPlayingScreen(
                                 if (eqActive) PrimaryPurple.copy(alpha = 0.28f)
                                 else DarkSurfaceElevated.copy(alpha = 0.85f)
                             )
-                            .clickable(role = Role.Button) { showEqSheet = true }
-                            .semantics {
+                            .clickable(role = talkBackRole(screenReaderEnabled)) { showEqSheet = true }
+                            .talkBackSemantics(screenReaderEnabled) {
                                 role = Role.Button
                                 contentDescription = if (eqActive) "Equalizer aktif" else "Equalizer"
                             },
@@ -328,8 +351,8 @@ fun NowPlayingScreen(
                                     if (isAudioOnlyMode) DarkSurfaceElevated.copy(alpha = 0.85f)
                                     else CyanAccent.copy(alpha = 0.22f)
                                 )
-                                .clickable(role = Role.Button) { viewModel.toggleAudioOnlyMode() }
-                                .semantics {
+                                .clickable(role = talkBackRole(screenReaderEnabled)) { viewModel.toggleAudioOnlyMode() }
+                                .talkBackSemantics(screenReaderEnabled) {
                                     role = Role.Button
                                     contentDescription = if (isAudioOnlyMode) "Mode Audio" else "Mode Video"
                                 }
@@ -468,15 +491,15 @@ fun NowPlayingScreen(
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.semantics { heading() }
+                    modifier = Modifier.talkBackHeading(screenReaderEnabled)
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 if (onOpenChannel != null && !song.id.startsWith("local_")) {
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .clickable(role = Role.Button) { onOpenChannel(song) }
-                            .semantics(mergeDescendants = true) {
+                            .clickable(role = talkBackRole(screenReaderEnabled)) { onOpenChannel(song) }
+                            .talkBackSemantics(screenReaderEnabled, mergeDescendants = true) {
                                 role = Role.Button
                                 contentDescription = "Channel ${song.artist}"
                             }
@@ -598,6 +621,24 @@ fun NowPlayingScreen(
                             context.startActivity(android.content.Intent.createChooser(shareIntent, "Bagikan Lagu"))
                         }
                     )
+
+                    // 4. Pisahkan Vokal & Musik (AI Demucs / MDX-Net)
+                    DropdownMenuItem(
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.GraphicEq,
+                                contentDescription = null,
+                                tint = CyanAccent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        text = { Text("Pisahkan Vokal & Musik (AI)", color = TextPrimary) },
+                        onClick = {
+                            menuExpanded = false
+                            viewModel.resetAiSeparation()
+                            showAiSepDialog = true
+                        }
+                    )
                 }
             }
         }
@@ -645,16 +686,16 @@ fun NowPlayingScreen(
             ),
             modifier = Modifier
                 .fillMaxWidth()
-                .semantics {
+                .talkBackSemantics(screenReaderEnabled) {
                     contentDescription = "Penggeser durasi musik"
                 }
         )
 
-        // Timestamps (cleared from TalkBack live tree so ticking time is not announced continuously)
+        // Timestamps (cleared from TalkBack live tree only when screen reader is active)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clearAndSetSemantics {},
+                .talkBackClearSemantics(screenReaderEnabled),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
@@ -725,13 +766,13 @@ fun NowPlayingScreen(
                     )
                     .clickable(
                         enabled = !hasBlockingOverlay,
-                        role = Role.Button
+                        role = talkBackRole(screenReaderEnabled)
                     ) {
                         if (!hasBlockingOverlay) {
                             viewModel.togglePlayPause()
                         }
                     }
-                    .semantics {
+                    .talkBackSemantics(screenReaderEnabled) {
                         role = Role.Button
                         if (hasBlockingOverlay) {
                             disabled()
@@ -828,7 +869,7 @@ fun NowPlayingScreen(
                         color = TextPrimary,
                         modifier = Modifier
                             .weight(1f)
-                            .semantics { heading() }
+                            .talkBackHeading(screenReaderEnabled)
                     )
 
                     if (queue.isNotEmpty()) {
@@ -836,12 +877,12 @@ fun NowPlayingScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(Color(0xFF4A2028))
-                                .clickable(role = Role.Button) {
+                                .clickable(role = talkBackRole(screenReaderEnabled)) {
                                     viewModel.clearQueue()
                                     showQueueSheet = false
                                     onCollapse()
                                 }
-                                .semantics {
+                                .talkBackSemantics(screenReaderEnabled) {
                                     role = Role.Button
                                     contentDescription = "Hapus antrean"
                                 }
@@ -880,11 +921,11 @@ fun NowPlayingScreen(
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clickable(role = Role.Button) {
+                                    .clickable(role = talkBackRole(screenReaderEnabled)) {
                                         viewModel.playbackManager.queueManager.setQueue(queue, index)
                                         viewModel.playSong(item)
                                     }
-                                    .semantics(mergeDescendants = true) {
+                                    .talkBackSemantics(screenReaderEnabled, mergeDescendants = true) {
                                         contentDescription = "${item.title}, ${item.artist}${if (isThisItemPlaying) ", sedang diputar" else ""}"
                                     }
                                     .padding(vertical = 4.dp),
@@ -974,6 +1015,677 @@ fun NowPlayingScreen(
             )
         }
     }
+
+    // Dialog Pemisah Vokal & Instrumen AI (MVSEP Cloud / Server Demucs & MDX-Net)
+    if (showAiSepDialog) {
+        AiSeparationDialog(
+            song = song,
+            currentPlayingSongId = song.id,
+            isPlayerPlaying = isPlaying,
+            state = aiSeparationState,
+            stemDownloadProgress = stemDownloadProgress,
+            initialServerUrl = viewModel.getAiServerUrl(),
+            hasMvsepToken = viewModel.getMvsepToken().isNotBlank(),
+            onSaveServerUrl = { viewModel.setAiServerUrl(it) },
+            onStartMvsep = { model, fmtCode ->
+                viewModel.startMvsepSeparation(song, model, fmtCode)
+            },
+            onStart = { engine, mode -> viewModel.startAiSeparation(song, engine, mode) },
+            onCancel = { viewModel.cancelAiSeparation() },
+            onPlayStem = { stem, jobId, onDone ->
+                val targetBase = (aiSeparationState as? AiSeparationUiState.Completed)?.baseSong ?: song
+                val stemId = "stem_${jobId}_${stem.id}"
+                if (song.id == stemId) {
+                    viewModel.togglePlayPause()
+                    onDone()
+                } else {
+                    viewModel.playSeparatedStem(stem, targetBase, jobId) { _, msg ->
+                        onDone()
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onSaveStem = { stem, jobId, onDone ->
+                val targetBase = (aiSeparationState as? AiSeparationUiState.Completed)?.baseSong ?: song
+                viewModel.saveSeparatedStem(stem, targetBase, jobId) { _, msg ->
+                    onDone()
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            },
+            onResetForAnother = { viewModel.resetAiSeparation() },
+            onDismiss = {
+                if (aiSeparationState !is AiSeparationUiState.Running) {
+                    showAiSepDialog = false
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun AiSeparationDialog(
+    song: com.kiffly.music.data.model.Song,
+    currentPlayingSongId: String,
+    isPlayerPlaying: Boolean,
+    state: AiSeparationUiState,
+    stemDownloadProgress: com.kiffly.music.ui.viewmodel.MusicViewModel.StemDownloadProgress?,
+    initialServerUrl: String,
+    hasMvsepToken: Boolean,
+    onSaveServerUrl: (String) -> Unit,
+    onStartMvsep: (com.kiffly.music.player.MvsepModelOption, String) -> Unit,
+    onStart: (engine: String, mode: String) -> Unit,
+    onCancel: () -> Unit,
+    onPlayStem: (com.kiffly.music.data.remote.dto.StemResultDto, String, () -> Unit) -> Unit,
+    onSaveStem: (com.kiffly.music.data.remote.dto.StemResultDto, String, () -> Unit) -> Unit,
+    onResetForAnother: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var selectedProvider by remember { mutableStateOf("mvsep") } // "mvsep" or "custom"
+    var selectedMvsepCategory by remember { mutableStateOf(com.kiffly.music.player.MvsepClient.CATEGORIES.first()) }
+    var selectedMvsepModel by remember { mutableStateOf(com.kiffly.music.player.MvsepClient.MODELS.first()) }
+    var selectedMvsepFormat by remember { mutableStateOf("0") } // "0" = MP3 320, "1" = WAV
+
+    var selectedEngine by remember { mutableStateOf("mdx") }
+    var selectedMode by remember { mutableStateOf("2stems") }
+    var serverUrlInput by remember(initialServerUrl) { mutableStateOf(initialServerUrl) }
+    var showServerField by remember { mutableStateOf(false) }
+
+    var loadingPlayStemId by remember(state) { mutableStateOf<String?>(null) }
+    var loadingSaveStemId by remember(state) { mutableStateOf<String?>(null) }
+    val displayTitle = (state as? AiSeparationUiState.Completed)?.baseSong?.title ?: song.title
+    val screenReaderEnabled = LocalScreenReaderEnabled.current
+
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = DarkSurfaceElevated),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp)
+            ) {
+                Text(
+                    text = "Pisahkan Vokal & Musik (AI)",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    modifier = Modifier.talkBackHeading(screenReaderEnabled)
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = displayTitle,
+                    fontSize = 13.sp,
+                    color = CyanAccent,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                when (state) {
+                    is AiSeparationUiState.Idle,
+                    is AiSeparationUiState.Error -> {
+                        if (state is AiSeparationUiState.Error) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFF4A2028))
+                                    .padding(10.dp)
+                            ) {
+                                Text(
+                                    text = state.message,
+                                    color = Color(0xFFFFB4AB),
+                                    fontSize = 12.sp
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                        }
+
+                        Text(
+                            text = "Layanan Pemroses",
+                            color = TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = selectedProvider == "mvsep",
+                                onClick = { selectedProvider = "mvsep" },
+                                label = { Text("MVSEP AI (Cloud)", fontSize = 12.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = PrimaryPurple,
+                                    selectedLabelColor = Color.White,
+                                    containerColor = DarkSurfaceCard,
+                                    labelColor = TextSecondary
+                                )
+                            )
+                            FilterChip(
+                                selected = selectedProvider == "custom",
+                                onClick = { selectedProvider = "custom" },
+                                label = { Text("Server Sendiri", fontSize = 12.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = PrimaryPurple,
+                                    selectedLabelColor = Color.White,
+                                    containerColor = DarkSurfaceCard,
+                                    labelColor = TextSecondary
+                                )
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        if (selectedProvider == "mvsep") {
+                            val catModels = remember(selectedMvsepCategory) {
+                                com.kiffly.music.player.MvsepClient.modelsForCategory(selectedMvsepCategory)
+                            }
+                            Text(
+                                text = "1. Kategori (12 Pilihan)",
+                                color = TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                com.kiffly.music.player.MvsepClient.CATEGORIES.forEach { cat ->
+                                    FilterChip(
+                                        selected = selectedMvsepCategory == cat,
+                                        onClick = {
+                                            selectedMvsepCategory = cat
+                                            selectedMvsepModel = com.kiffly.music.player.MvsepClient.modelsForCategory(cat).first()
+                                        },
+                                        label = { Text(cat, fontSize = 12.sp) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = PrimaryPurple,
+                                            selectedLabelColor = Color.White,
+                                            containerColor = DarkSurfaceCard,
+                                            labelColor = TextSecondary
+                                        )
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = "2. Pilih Model AI (${catModels.size} Model)",
+                                color = TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                catModels.forEach { m ->
+                                    val isSelected = selectedMvsepModel.id == m.id
+                                    Card(
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = CardDefaults.cardColors(
+                                            containerColor = if (isSelected) PrimaryPurple.copy(alpha = 0.28f) else DarkSurfaceCard
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(role = talkBackRole(screenReaderEnabled, Role.RadioButton)) { selectedMvsepModel = m }
+                                            .talkBackSemantics(screenReaderEnabled, mergeDescendants = true) {
+                                                role = Role.RadioButton
+                                                contentDescription = "${m.name}, ${m.desc}${if (isSelected) ", dipilih" else ""}"
+                                            }
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                        ) {
+                                            Text(
+                                                text = m.name,
+                                                color = if (isSelected) CyanAccent else TextPrimary,
+                                                fontSize = 13.sp,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
+                                            )
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Text(
+                                                text = m.desc,
+                                                color = TextMuted,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = "Format Hasil",
+                                color = TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = selectedMvsepFormat == "0",
+                                    onClick = { selectedMvsepFormat = "0" },
+                                    label = { Text("MP3 320 kbps", fontSize = 12.sp) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = PrimaryPurple,
+                                        selectedLabelColor = Color.White,
+                                        containerColor = DarkSurfaceCard,
+                                        labelColor = TextSecondary
+                                    )
+                                )
+                                FilterChip(
+                                    selected = selectedMvsepFormat == "1",
+                                    onClick = { selectedMvsepFormat = "1" },
+                                    label = { Text("WAV Lossless", fontSize = 12.sp) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = PrimaryPurple,
+                                        selectedLabelColor = Color.White,
+                                        containerColor = DarkSurfaceCard,
+                                        labelColor = TextSecondary
+                                    )
+                                )
+                            }
+
+                            if (!hasMvsepToken) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = "Token MVSEP belum diatur. Silakan isi di menu Pengaturan.",
+                                    color = Color(0xFFFFB4AB),
+                                    fontSize = 12.sp
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = "Pilih Mode Pemisahan",
+                                color = TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = selectedMode == "2stems",
+                                    onClick = { selectedMode = "2stems" },
+                                    label = { Text("2 Trek (Vokal + Musik)", fontSize = 12.sp) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = PrimaryPurple,
+                                        selectedLabelColor = Color.White,
+                                        containerColor = DarkSurfaceCard,
+                                        labelColor = TextSecondary
+                                    )
+                                )
+                                FilterChip(
+                                    selected = selectedMode == "4stems",
+                                    onClick = {
+                                        selectedMode = "4stems"
+                                        selectedEngine = "demucs"
+                                    },
+                                    label = { Text("4 Trek (Lengkap)", fontSize = 12.sp) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = PrimaryPurple,
+                                        selectedLabelColor = Color.White,
+                                        containerColor = DarkSurfaceCard,
+                                        labelColor = TextSecondary
+                                    )
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            Text(
+                                text = "Mesin AI",
+                                color = TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = selectedEngine == "mdx",
+                                    onClick = {
+                                        selectedEngine = "mdx"
+                                        selectedMode = "2stems"
+                                    },
+                                    label = { Text("MDX-Net (Cepat)", fontSize = 12.sp) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = CyanAccent.copy(alpha = 0.25f),
+                                        selectedLabelColor = CyanAccent,
+                                        containerColor = DarkSurfaceCard,
+                                        labelColor = TextSecondary
+                                    )
+                                )
+                                FilterChip(
+                                    selected = selectedEngine == "demucs",
+                                    onClick = { selectedEngine = "demucs" },
+                                    label = { Text("Demucs (Multi-Trek)", fontSize = 12.sp) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = CyanAccent.copy(alpha = 0.25f),
+                                        selectedLabelColor = CyanAccent,
+                                        containerColor = DarkSurfaceCard,
+                                        labelColor = TextSecondary
+                                    )
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            TextButton(
+                                onClick = { showServerField = !showServerField },
+                                modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
+                                    contentDescription = "Atur alamat server AI"
+                                }
+                            ) {
+                                Text(
+                                    text = if (showServerField) "Sembunyikan Alamat Server" else "Server AI: $serverUrlInput",
+                                    color = TextMuted,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            if (showServerField) {
+                                OutlinedTextField(
+                                    value = serverUrlInput,
+                                    onValueChange = { serverUrlInput = it },
+                                    singleLine = true,
+                                    placeholder = { Text("https://...hf.space/", color = TextMuted) },
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedTextColor = TextPrimary,
+                                        unfocusedTextColor = TextPrimary,
+                                        focusedBorderColor = CyanAccent,
+                                        unfocusedBorderColor = TextMuted
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            TextButton(
+                                onClick = onDismiss,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Tutup", color = TextSecondary)
+                            }
+                            Button(
+                                onClick = {
+                                    if (selectedProvider == "mvsep") {
+                                        onStartMvsep(selectedMvsepModel, selectedMvsepFormat)
+                                    } else {
+                                        onSaveServerUrl(serverUrlInput)
+                                        onStart(selectedEngine, selectedMode)
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryPurple),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .weight(1.4f)
+                                    .talkBackSemantics(screenReaderEnabled) { contentDescription = "Mulai pisahkan vokal dan musik" }
+                            ) {
+                                Text("Mulai Pisahkan", color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    is AiSeparationUiState.Running -> {
+                        Text(
+                            text = if (state.engineUsed.isNotBlank()) "Engine: ${state.engineUsed.uppercase()}" else "Memproses...",
+                            color = PrimaryPurpleLight,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "${state.step} (${state.progress.toInt()}%)",
+                            color = TextSecondary,
+                            fontSize = 13.sp
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        LinearProgressIndicator(
+                            progress = { (state.progress / 100f).coerceIn(0f, 1f) },
+                            color = CyanAccent,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            Spacer(modifier = Modifier.weight(1f))
+                            TextButton(onClick = onCancel) {
+                                Text("Batalkan", color = Color(0xFFFF8A80))
+                            }
+                        }
+                    }
+
+                    is AiSeparationUiState.Completed -> {
+                        Text(
+                            text = "Selesai (${state.job.engineUsed.uppercase()})",
+                            color = SuccessGreen,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        if (stemDownloadProgress != null) {
+                            val dlMb = stemDownloadProgress.downloadedBytes / (1024.0 * 1024.0)
+                            val totMb = stemDownloadProgress.totalBytes / (1024.0 * 1024.0)
+                            val progressDetail = when {
+                                stemDownloadProgress.percent >= 0 && stemDownloadProgress.totalBytes > 0L ->
+                                    String.format(
+                                        java.util.Locale.US,
+                                        "%d%% (%.1f / %.1f MB)",
+                                        stemDownloadProgress.percent,
+                                        dlMb,
+                                        totMb
+                                    )
+                                stemDownloadProgress.downloadedBytes > 0L ->
+                                    String.format(java.util.Locale.US, "%.1f MB diunduh...", dlMb)
+                                else -> "Menghubungkan..."
+                            }
+                            Card(
+                                shape = RoundedCornerShape(12.dp),
+                                colors = CardDefaults.cardColors(containerColor = PrimaryPurple.copy(alpha = 0.2f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 10.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp)
+                                ) {
+                                    Text(
+                                        text = "${stemDownloadProgress.action}: ${stemDownloadProgress.label}",
+                                        color = TextPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = progressDetail,
+                                        color = CyanAccent,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    if (stemDownloadProgress.percent >= 0) {
+                                        LinearProgressIndicator(
+                                            progress = { (stemDownloadProgress.percent / 100f).coerceIn(0f, 1f) },
+                                            color = CyanAccent,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    } else {
+                                        LinearProgressIndicator(
+                                            color = CyanAccent,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        state.job.stems.forEach { stem ->
+                            val stemSongId = "stem_${state.job.jobId}_${stem.id}"
+                            val isSelectedStem = currentPlayingSongId == stemSongId
+                            val isStemPlayingNow = isSelectedStem && isPlayerPlaying
+                            val isLoadingThisPlay = loadingPlayStemId == stem.id
+                            val isLoadingThisSave = loadingSaveStemId == stem.id
+                            val sizeMb = if (stem.sizeBytes > 0L) {
+                                String.format(java.util.Locale.US, "%.1f MB", stem.sizeBytes / (1024.0 * 1024.0))
+                            } else ""
+                            Card(
+                                shape = RoundedCornerShape(12.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (isSelectedStem) PrimaryPurple.copy(alpha = 0.25f) else DarkSurfaceCard
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = stem.label,
+                                            color = if (isSelectedStem) CyanAccent else TextPrimary,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        val activeStemProg = stemDownloadProgress?.takeIf { it.stemId == stem.id }
+                                        val subText = buildString {
+                                            if (activeStemProg != null) {
+                                                append(
+                                                    if (activeStemProg.percent >= 0) "${activeStemProg.action} ${activeStemProg.percent}%"
+                                                    else "${activeStemProg.action}..."
+                                                )
+                                            } else {
+                                                if (isStemPlayingNow) append("Sedang diputar")
+                                                else if (isSelectedStem) append("Dijeda")
+                                            }
+                                            if (sizeMb.isNotBlank()) {
+                                                if (isNotEmpty()) append(" • ")
+                                                append(sizeMb)
+                                            }
+                                        }
+                                        if (subText.isNotBlank()) {
+                                            Text(
+                                                text = subText,
+                                                color = when {
+                                                    activeStemProg != null -> CyanAccent
+                                                    isStemPlayingNow -> SuccessGreen
+                                                    else -> TextMuted
+                                                },
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                    }
+                                    if (isLoadingThisPlay) {
+                                        CircularProgressIndicator(
+                                            color = PrimaryPurpleLight,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier
+                                                .padding(horizontal = 12.dp)
+                                                .size(20.dp)
+                                        )
+                                    } else {
+                                        IconButton(
+                                            onClick = {
+                                                loadingPlayStemId = stem.id
+                                                onPlayStem(stem, state.job.jobId) {
+                                                    if (loadingPlayStemId == stem.id) loadingPlayStemId = null
+                                                }
+                                            },
+                                            modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
+                                                contentDescription = if (isStemPlayingNow) "Jeda ${stem.label}" else "Putar ${stem.label}"
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isStemPlayingNow) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                                contentDescription = null,
+                                                tint = if (isStemPlayingNow) CyanAccent else PrimaryPurpleLight
+                                            )
+                                        }
+                                    }
+                                    if (isLoadingThisSave) {
+                                        CircularProgressIndicator(
+                                            color = CyanAccent,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier
+                                                .padding(horizontal = 12.dp)
+                                                .size(20.dp)
+                                        )
+                                    } else {
+                                        IconButton(
+                                            onClick = {
+                                                loadingSaveStemId = stem.id
+                                                onSaveStem(stem, state.job.jobId) {
+                                                    if (loadingSaveStemId == stem.id) loadingSaveStemId = null
+                                                }
+                                            },
+                                            modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
+                                                contentDescription = "Simpan ${stem.label}"
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Download,
+                                                contentDescription = null,
+                                                tint = CyanAccent
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            TextButton(onClick = onResetForAnother) {
+                                Text("Proses Model Lain", color = CyanAccent, fontSize = 12.sp)
+                            }
+                            TextButton(onClick = onDismiss) {
+                                Text("Tutup", color = TextSecondary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -986,18 +1698,7 @@ fun PitchControlSection(
     onReset: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val pitchText = when {
-        abs(pitchSemitones) < 0.01f -> "Normal (0 ST)"
-        else -> {
-            val formatted = if (abs(pitchSemitones) % 1f == 0f) {
-                pitchSemitones.toInt().toString()
-            } else {
-                String.format(java.util.Locale.US, "%.1f", pitchSemitones)
-            }
-            if (pitchSemitones > 0f) "+$formatted Semitone" else "$formatted Semitone"
-        }
-    }
-
+    val screenReaderEnabled = LocalScreenReaderEnabled.current
     val transposedKeyText = harmonicAnalysis?.let {
         com.kiffly.music.player.MusicKeyAndChordAnalyzer.formatTransposedKey(it, pitchSemitones)
     }
@@ -1005,7 +1706,20 @@ fun PitchControlSection(
         com.kiffly.music.player.MusicKeyAndChordAnalyzer.formatOriginalKey(it)
     }
 
-    val keySpeechSuffix = if (transposedKeyText != null) ", kunci $transposedKeyText" else ""
+    val pitchText = if (screenReaderEnabled) {
+        when {
+            abs(pitchSemitones) < 0.01f -> "Normal (0 ST)"
+            else -> {
+                val formatted = if (abs(pitchSemitones) % 1f == 0f) {
+                    pitchSemitones.toInt().toString()
+                } else {
+                    String.format(java.util.Locale.US, "%.1f", pitchSemitones)
+                }
+                if (pitchSemitones > 0f) "+$formatted Semitone" else "$formatted Semitone"
+            }
+        }
+    } else ""
+    val keySpeechSuffix = if (screenReaderEnabled && transposedKeyText != null) ", kunci $transposedKeyText" else ""
 
     Column(
         modifier = modifier
@@ -1021,7 +1735,7 @@ fun PitchControlSection(
                 .padding(bottom = 8.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(DarkBackground.copy(alpha = 0.7f))
-                .semantics {
+                .talkBackSemantics(screenReaderEnabled) {
                     contentDescription = if (transposedKeyText != null) {
                         "Kunci nada lagu saat ini $transposedKeyText"
                     } else if (isAnalyzingHarmony) {
@@ -1071,8 +1785,8 @@ fun PitchControlSection(
                     .height(40.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(DarkBackground)
-                    .clickable(role = Role.Button) { onDecrease() }
-                    .semantics {
+                    .clickable(role = talkBackRole(screenReaderEnabled)) { onDecrease() }
+                    .talkBackSemantics(screenReaderEnabled) {
                         role = Role.Button
                         contentDescription = "Turun 0,5 nada, $pitchText$keySpeechSuffix"
                     },
@@ -1104,8 +1818,8 @@ fun PitchControlSection(
                     .height(40.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(if (abs(pitchSemitones) < 0.01f) PrimaryPurple.copy(alpha = 0.35f) else DarkBackground)
-                    .clickable(role = Role.Button) { onReset() }
-                    .semantics {
+                    .clickable(role = talkBackRole(screenReaderEnabled)) { onReset() }
+                    .talkBackSemantics(screenReaderEnabled) {
                         role = Role.Button
                         contentDescription = "Reset nada, $pitchText$keySpeechSuffix"
                     },
@@ -1128,8 +1842,8 @@ fun PitchControlSection(
                     .height(40.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(DarkBackground)
-                    .clickable(role = Role.Button) { onIncrease() }
-                    .semantics {
+                    .clickable(role = talkBackRole(screenReaderEnabled)) { onIncrease() }
+                    .talkBackSemantics(screenReaderEnabled) {
                         role = Role.Button
                         contentDescription = "Naik 0,5 nada, $pitchText$keySpeechSuffix"
                     },
@@ -1172,6 +1886,7 @@ private fun EqualizerBottomSheetContent(
     onSetBoosterPercent: (Int) -> Unit,
     onResetAll: () -> Unit
 ) {
+    val screenReaderEnabled = LocalScreenReaderEnabled.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1185,8 +1900,8 @@ private fun EqualizerBottomSheetContent(
                     .padding(bottom = 12.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(PrimaryPurple.copy(alpha = 0.2f))
-                    .clickable(role = Role.Button) { onSwitchToAudioMode() }
-                    .semantics {
+                    .clickable(role = talkBackRole(screenReaderEnabled)) { onSwitchToAudioMode() }
+                    .talkBackSemantics(screenReaderEnabled) {
                         role = Role.Button
                         contentDescription = "Pindah ke Mode Audio"
                     }
@@ -1220,7 +1935,7 @@ private fun EqualizerBottomSheetContent(
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     color = TextPrimary,
-                    modifier = Modifier.semantics { heading() }
+                    modifier = Modifier.talkBackHeading(screenReaderEnabled)
                 )
                 Text(
                     text = if (isEqEnabled) "Preset aktif: $selectedPreset" else "Equalizer nonaktif",
@@ -1237,7 +1952,7 @@ private fun EqualizerBottomSheetContent(
                     uncheckedThumbColor = TextMuted,
                     uncheckedTrackColor = DarkBackground
                 ),
-                modifier = Modifier.semantics {
+                modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
                     contentDescription = if (isEqEnabled) "Equalizer aktif" else "Equalizer nonaktif"
                 }
             )
@@ -1319,8 +2034,8 @@ private fun EqualizerBottomSheetContent(
                             .size(36.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(DarkSurfaceElevated)
-                            .clickable(role = Role.Button) { onAdjustBand(band.index, -1) }
-                            .semantics {
+                            .clickable(role = talkBackRole(screenReaderEnabled)) { onAdjustBand(band.index, -1) }
+                            .talkBackSemantics(screenReaderEnabled) {
                                 role = Role.Button
                                 contentDescription = "Kurangi ${band.label}, $dbLabel"
                             },
@@ -1341,8 +2056,8 @@ private fun EqualizerBottomSheetContent(
                             .size(36.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(DarkSurfaceElevated)
-                            .clickable(role = Role.Button) { onAdjustBand(band.index, +1) }
-                            .semantics {
+                            .clickable(role = talkBackRole(screenReaderEnabled)) { onAdjustBand(band.index, +1) }
+                            .talkBackSemantics(screenReaderEnabled) {
                                 role = Role.Button
                                 contentDescription = "Tambah ${band.label}, $dbLabel"
                             },
@@ -1414,7 +2129,7 @@ private fun EqualizerBottomSheetContent(
                     .fillMaxWidth()
                     .height(6.dp)
                     .clip(RoundedCornerShape(3.dp))
-                    .clearAndSetSemantics {},
+                    .talkBackClearSemantics(screenReaderEnabled),
                 color = if (boosterPercent >= 150) Color(0xFFFF9800) else CyanAccent,
                 trackColor = DarkSurfaceElevated
             )
@@ -1434,8 +2149,8 @@ private fun EqualizerBottomSheetContent(
                         .height(42.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(DarkSurfaceElevated)
-                        .clickable(role = Role.Button) { onDecreaseBooster() }
-                        .semantics {
+                        .clickable(role = talkBackRole(screenReaderEnabled)) { onDecreaseBooster() }
+                        .talkBackSemantics(screenReaderEnabled) {
                             role = Role.Button
                             contentDescription = "Turun booster, $boosterPercent%"
                         },
@@ -1467,8 +2182,8 @@ private fun EqualizerBottomSheetContent(
                             if (boosterPercent == 0) PrimaryPurple.copy(alpha = 0.35f)
                             else DarkSurfaceElevated
                         )
-                        .clickable(role = Role.Button) { onSetBoosterPercent(0) }
-                        .semantics {
+                        .clickable(role = talkBackRole(screenReaderEnabled)) { onSetBoosterPercent(0) }
+                        .talkBackSemantics(screenReaderEnabled) {
                             role = Role.Button
                             contentDescription = "Normal 0%"
                         },
@@ -1489,8 +2204,8 @@ private fun EqualizerBottomSheetContent(
                         .height(42.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(if (boosterPercent < 200) PrimaryPurple else DarkSurfaceElevated)
-                        .clickable(role = Role.Button) { onIncreaseBooster() }
-                        .semantics {
+                        .clickable(role = talkBackRole(screenReaderEnabled)) { onIncreaseBooster() }
+                        .talkBackSemantics(screenReaderEnabled) {
                             role = Role.Button
                             contentDescription = "Naik booster, $boosterPercent%"
                         },
@@ -1553,8 +2268,8 @@ private fun EqualizerBottomSheetContent(
                 .height(44.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(DarkBackground)
-                .clickable(role = Role.Button) { onResetAll() }
-                .semantics {
+                .clickable(role = talkBackRole(screenReaderEnabled)) { onResetAll() }
+                .talkBackSemantics(screenReaderEnabled) {
                     role = Role.Button
                     contentDescription = "Reset Equalizer"
                 },

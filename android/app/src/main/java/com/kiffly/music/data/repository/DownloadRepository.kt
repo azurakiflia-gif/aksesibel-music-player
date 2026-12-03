@@ -11,6 +11,7 @@ import com.kiffly.music.data.local.entities.DownloadedSongEntity
 import com.kiffly.music.data.model.DownloadTaskInfo
 import com.kiffly.music.data.model.Song
 import com.kiffly.music.data.remote.ApiClient
+import com.kiffly.music.player.AiSeparatorManager
 import com.kiffly.music.player.YouTubeAudioCacheManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -29,12 +30,13 @@ import java.util.concurrent.ConcurrentHashMap
 
 class DownloadRepository(
     private val context: Context,
-    private val apiClient: ApiClient,
+    val apiClient: ApiClient,
     private val database: KifflyDatabase
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val songDao = database.songDao()
     private val directDownloader = YouTubeAudioCacheManager(context)
+    val aiSeparatorManager = AiSeparatorManager(context, apiClient)
     private val runningJobs = ConcurrentHashMap<String, Job>()
 
     private val _tasks = MutableStateFlow<List<DownloadTaskInfo>>(emptyList())
@@ -294,6 +296,53 @@ class DownloadRepository(
             resolver.update(itemUri, values, null, null)
         } catch (e: Exception) {
             Log.w("DownloadRepo", "Public MediaStore export skipped: ${e.message}")
+        }
+    }
+
+    suspend fun savePreparedAudioFile(
+        sourceFile: File,
+        title: String,
+        artist: String,
+        duration: String,
+        durationSeconds: Long,
+        thumbnailUrl: String,
+        uniqueId: String
+    ): Result<File> = withContext(Dispatchers.IO) {
+        try {
+            if (!sourceFile.exists() || sourceFile.length() <= 1024L) {
+                return@withContext Result.failure(Exception("File hasil pemisahan tidak valid"))
+            }
+            val safeTitle = title
+                .replace(Regex("[\\\\/*?:\"<>|]"), "")
+                .trim()
+                .ifBlank { uniqueId }
+                .take(80)
+            val ext = sourceFile.extension.lowercase().ifBlank { "mp3" }
+            val dir = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: context.filesDir
+            if (!dir.exists()) dir.mkdirs()
+
+            val targetFile = File(dir, "${safeTitle}_${uniqueId}.$ext")
+            sourceFile.copyTo(targetFile, overwrite = true)
+            exportToPublicMediaStore(targetFile, safeTitle, artist, isVideo = false, ext = ext)
+
+            val fileSize = targetFile.length()
+            val entity = DownloadedSongEntity(
+                id = uniqueId,
+                title = title,
+                artist = artist,
+                duration = duration,
+                durationSeconds = durationSeconds,
+                thumbnailUrl = thumbnailUrl,
+                localFilePath = targetFile.absolutePath,
+                isVideo = false,
+                fileSize = fileSize,
+                fileSizeFormatted = formatBytes(fileSize),
+                dateDownloaded = System.currentTimeMillis()
+            )
+            songDao.insertSong(entity)
+            Result.success(targetFile)
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 

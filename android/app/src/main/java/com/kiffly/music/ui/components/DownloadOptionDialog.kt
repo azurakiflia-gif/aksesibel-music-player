@@ -57,6 +57,9 @@ import com.kiffly.music.ui.theme.PrimaryPurple
 import com.kiffly.music.ui.theme.TextMuted
 import com.kiffly.music.ui.theme.TextPrimary
 import com.kiffly.music.ui.theme.TextSecondary
+import com.kiffly.music.ui.util.LocalScreenReaderEnabled
+import com.kiffly.music.ui.util.talkBackRole
+import com.kiffly.music.ui.util.talkBackSemantics
 
 @Composable
 fun DownloadOptionDialog(
@@ -66,6 +69,7 @@ fun DownloadOptionDialog(
     onDismiss: () -> Unit,
     onConfirmDownload: (mediaType: String, format: String, quality: String) -> Unit
 ) {
+    val screenReaderEnabled = LocalScreenReaderEnabled.current
     var selectedMediaType by remember { mutableStateOf("audio") }
     var selectedAudioFormat by remember { mutableStateOf("mp3") }
     var selectedMp3Quality by remember { mutableStateOf("192 kbps") }
@@ -168,8 +172,8 @@ fun DownloadOptionDialog(
                             .weight(1f)
                             .clip(RoundedCornerShape(10.dp))
                             .background(if (selectedMediaType == "audio") PrimaryPurple else Color.Transparent)
-                            .clickable(role = Role.Button) { selectedMediaType = "audio" }
-                            .semantics {
+                            .clickable(role = talkBackRole(screenReaderEnabled)) { selectedMediaType = "audio" }
+                            .talkBackSemantics(screenReaderEnabled) {
                                 role = Role.Button
                                 contentDescription = "Audio"
                             }
@@ -198,8 +202,8 @@ fun DownloadOptionDialog(
                             .weight(1f)
                             .clip(RoundedCornerShape(10.dp))
                             .background(if (selectedMediaType == "video") PrimaryPurple else Color.Transparent)
-                            .clickable(role = Role.Button) { selectedMediaType = "video" }
-                            .semantics {
+                            .clickable(role = talkBackRole(screenReaderEnabled)) { selectedMediaType = "video" }
+                            .talkBackSemantics(screenReaderEnabled) {
                                 role = Role.Button
                                 contentDescription = "Video MP4"
                             }
@@ -252,8 +256,8 @@ fun DownloadOptionDialog(
                                             color = if (isFmtSelected) CyanAccent else Color.Transparent,
                                             shape = RoundedCornerShape(10.dp)
                                         )
-                                        .clickable(role = Role.Button) { selectedAudioFormat = fmtKey }
-                                        .semantics {
+                                        .clickable(role = talkBackRole(screenReaderEnabled)) { selectedAudioFormat = fmtKey }
+                                        .talkBackSemantics(screenReaderEnabled) {
                                             role = Role.Button
                                             contentDescription = fmtLabel
                                         }
@@ -319,14 +323,14 @@ fun DownloadOptionDialog(
                                     color = if (isSelected) PrimaryPurple else Color.Transparent,
                                     shape = RoundedCornerShape(10.dp)
                                 )
-                                .clickable(role = Role.Button) {
+                                .clickable(role = talkBackRole(screenReaderEnabled)) {
                                     when {
                                         selectedMediaType == "video" -> selectedVideoQuality = key
                                         selectedAudioFormat == "mp3" -> selectedMp3Quality = key
                                         else -> selectedM4aQuality = key
                                     }
                                 }
-                                .semantics {
+                                .talkBackSemantics(screenReaderEnabled) {
                                     role = Role.Button
                                     contentDescription = label
                                 }

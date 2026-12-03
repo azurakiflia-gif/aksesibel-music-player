@@ -68,6 +68,10 @@ import com.kiffly.music.ui.theme.PrimaryPurple
 import com.kiffly.music.ui.theme.TextMuted
 import com.kiffly.music.ui.theme.TextPrimary
 import com.kiffly.music.ui.theme.TextSecondary
+import com.kiffly.music.ui.util.LocalScreenReaderEnabled
+import com.kiffly.music.ui.util.talkBackHeading
+import com.kiffly.music.ui.util.talkBackRole
+import com.kiffly.music.ui.util.talkBackSemantics
 import com.kiffly.music.ui.viewmodel.MusicViewModel
 import java.util.Calendar
 
@@ -91,6 +95,7 @@ fun HomeScreen(
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val listState = rememberLazyListState()
+    val screenReaderEnabled = LocalScreenReaderEnabled.current
 
     val showSearchSection = isSearching || searchError != null || searchResults.isNotEmpty()
 
@@ -169,13 +174,13 @@ fun HomeScreen(
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary,
-                        modifier = Modifier.semantics { heading() }
+                        modifier = Modifier.talkBackHeading(screenReaderEnabled)
                     )
                 }
 
                 IconButton(
                     onClick = { onNavigate(Screen.Downloads.route) },
-                    modifier = Modifier.semantics {
+                    modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
                         contentDescription = "Unduhan"
                     }
                 ) {
@@ -206,7 +211,7 @@ fun HomeScreen(
                         if (searchQuery.isNotEmpty()) {
                             IconButton(
                                 onClick = { viewModel.onSearchQueryChanged("") },
-                                modifier = Modifier.semantics {
+                                modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
                                     contentDescription = "Hapus"
                                 }
                             ) {
@@ -219,7 +224,7 @@ fun HomeScreen(
                         }
                         IconButton(
                             onClick = launchVoiceSearch,
-                            modifier = Modifier.semantics {
+                            modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
                                 contentDescription = "Pencarian suara"
                             }
                         ) {
@@ -250,7 +255,7 @@ fun HomeScreen(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .semantics {
+                    .talkBackSemantics(screenReaderEnabled) {
                         contentDescription = "Cari lagu"
                     }
             )
@@ -292,7 +297,7 @@ fun HomeScreen(
                             color = TextPrimary,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.semantics { heading() }
+                            modifier = Modifier.talkBackHeading(screenReaderEnabled)
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
@@ -308,8 +313,8 @@ fun HomeScreen(
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
-                                .clickable(role = Role.Button) { viewModel.clearSearchResults() }
-                                .semantics {
+                                .clickable(role = talkBackRole(screenReaderEnabled)) { viewModel.clearSearchResults() }
+                                .talkBackSemantics(screenReaderEnabled) {
                                     role = Role.Button
                                     contentDescription = "Kembali ke rekomendasi"
                                 }
@@ -336,7 +341,7 @@ fun HomeScreen(
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier
                                 .weight(1f)
-                                .semantics { heading() }
+                                .talkBackHeading(screenReaderEnabled)
                         )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -348,8 +353,8 @@ fun HomeScreen(
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
                                 modifier = Modifier
-                                    .clickable(role = Role.Button) { viewModel.clearSearchResults() }
-                                    .semantics {
+                                    .clickable(role = talkBackRole(screenReaderEnabled)) { viewModel.clearSearchResults() }
+                                    .talkBackSemantics(screenReaderEnabled) {
                                         role = Role.Button
                                         contentDescription = "Tutup hasil pencarian"
                                     }
@@ -360,11 +365,11 @@ fun HomeScreen(
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier
-                                    .clickable(role = Role.Button) {
+                                    .clickable(role = talkBackRole(screenReaderEnabled)) {
                                         viewModel.playQueue(searchResults, 0)
                                         onNavigate(Screen.NowPlaying.route)
                                     }
-                                    .semantics {
+                                    .talkBackSemantics(screenReaderEnabled) {
                                         role = Role.Button
                                         contentDescription = "Putar semua"
                                     }
@@ -408,7 +413,7 @@ fun HomeScreen(
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
                             color = TextPrimary,
-                            modifier = Modifier.semantics { heading() }
+                            modifier = Modifier.talkBackHeading(screenReaderEnabled)
                         )
                         Text(
                             text = "Lihat Semua",
@@ -464,7 +469,7 @@ fun HomeScreen(
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary,
-                        modifier = Modifier.semantics { heading() }
+                        modifier = Modifier.talkBackHeading(screenReaderEnabled)
                     )
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -489,10 +494,10 @@ fun HomeScreen(
                                 color = PrimaryPurple,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier
-                                    .clickable(role = Role.Button) {
+                                    .clickable(role = talkBackRole(screenReaderEnabled)) {
                                         viewModel.playQueue(recommendations, 0)
                                     }
-                                    .semantics {
+                                    .talkBackSemantics(screenReaderEnabled) {
                                         role = Role.Button
                                         contentDescription = "Putar semua"
                                     }

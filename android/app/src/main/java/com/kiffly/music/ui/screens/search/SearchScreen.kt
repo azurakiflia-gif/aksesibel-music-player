@@ -61,6 +61,10 @@ import com.kiffly.music.ui.theme.PrimaryPurple
 import com.kiffly.music.ui.theme.TextMuted
 import com.kiffly.music.ui.theme.TextPrimary
 import com.kiffly.music.ui.theme.TextSecondary
+import com.kiffly.music.ui.util.LocalScreenReaderEnabled
+import com.kiffly.music.ui.util.talkBackHeading
+import com.kiffly.music.ui.util.talkBackRole
+import com.kiffly.music.ui.util.talkBackSemantics
 import com.kiffly.music.ui.viewmodel.MusicViewModel
 
 val QuickGenreTags = listOf(
@@ -86,6 +90,7 @@ fun SearchScreen(
     val currentSong by viewModel.currentSong.collectAsState()
 
     val context = LocalContext.current
+    val screenReaderEnabled = LocalScreenReaderEnabled.current
 
     // Voice Search Intent Launcher
     val voiceSearchLauncher = rememberLauncherForActivityResult(
@@ -126,7 +131,7 @@ fun SearchScreen(
             fontSize = 24.sp,
             fontWeight = FontWeight.Bold,
             color = TextPrimary,
-            modifier = Modifier.semantics { heading() }
+            modifier = Modifier.talkBackHeading(screenReaderEnabled)
         )
 
         Spacer(modifier = Modifier.height(14.dp))
@@ -148,7 +153,7 @@ fun SearchScreen(
                     if (query.isNotEmpty()) {
                         IconButton(
                             onClick = { viewModel.onSearchQueryChanged("") },
-                            modifier = Modifier.semantics {
+                            modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
                                 contentDescription = "Hapus"
                             }
                         ) {
@@ -161,7 +166,7 @@ fun SearchScreen(
                     }
                     IconButton(
                         onClick = launchVoiceSearch,
-                        modifier = Modifier.semantics {
+                        modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
                             contentDescription = "Pencarian suara"
                         }
                     ) {
@@ -185,7 +190,7 @@ fun SearchScreen(
             ),
             modifier = Modifier
                 .fillMaxWidth()
-                .semantics {
+                .talkBackSemantics(screenReaderEnabled) {
                     contentDescription = "Cari lagu"
                 }
         )
@@ -203,10 +208,10 @@ fun SearchScreen(
                         .clip(RoundedCornerShape(20.dp))
                         .background(DarkSurfaceElevated)
                         .clickable(
-                            onClickLabel = "Cari lagu kategori $tag",
-                            role = Role.Button
+                            onClickLabel = if (screenReaderEnabled) "Cari lagu kategori $tag" else null,
+                            role = talkBackRole(screenReaderEnabled)
                         ) { viewModel.onSearchQueryChanged(tag) }
-                        .semantics {
+                        .talkBackSemantics(screenReaderEnabled) {
                             role = Role.Button
                             contentDescription = "Kategori lagu: $tag. Ketuk untuk mencari."
                         }
@@ -239,7 +244,7 @@ fun SearchScreen(
                         text = "Mencari musik...",
                         color = TextSecondary,
                         fontSize = 13.sp,
-                        modifier = Modifier.semantics {
+                        modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
                             contentDescription = "Sedang mencari musik, mohon tunggu sebentar"
                         }
                     )
@@ -261,7 +266,7 @@ fun SearchScreen(
                         color = TextPrimary,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.semantics { heading() }
+                        modifier = Modifier.talkBackHeading(screenReaderEnabled)
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
@@ -290,7 +295,7 @@ fun SearchScreen(
                             color = TextSecondary,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
-                            modifier = Modifier.semantics {
+                            modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
                                 contentDescription = "Hasil pencarian: ${results.size} lagu ditemukan"
                             }
                         )
@@ -301,13 +306,13 @@ fun SearchScreen(
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier
                                 .clickable(
-                                    onClickLabel = "Putar semua lagu yang ditemukan",
-                                    role = Role.Button
+                                    onClickLabel = if (screenReaderEnabled) "Putar semua lagu yang ditemukan" else null,
+                                    role = talkBackRole(screenReaderEnabled)
                                 ) {
                                     viewModel.playQueue(results, 0)
                                     onNavigate(Screen.NowPlaying.route)
                                 }
-                                .semantics {
+                                .talkBackSemantics(screenReaderEnabled) {
                                     role = Role.Button
                                     contentDescription = "Putar semua ${results.size} lagu yang ditemukan"
                                 }
@@ -347,7 +352,7 @@ fun SearchScreen(
                     text = "Tidak ada lagu yang ditemukan untuk '$query'",
                     color = TextMuted,
                     fontSize = 14.sp,
-                    modifier = Modifier.semantics {
+                    modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
                         contentDescription = "Tidak ada lagu yang ditemukan untuk pencarian $query"
                     }
                 )
@@ -367,10 +372,10 @@ fun SearchScreen(
                             .clip(CircleShape)
                             .background(PrimaryPurple.copy(alpha = 0.2f))
                             .clickable(
-                                onClickLabel = "Mulai penelusuran suara",
-                                role = Role.Button
+                                onClickLabel = if (screenReaderEnabled) "Mulai penelusuran suara" else null,
+                                role = talkBackRole(screenReaderEnabled)
                             ) { launchVoiceSearch() }
-                            .semantics {
+                            .talkBackSemantics(screenReaderEnabled) {
                                 role = Role.Button
                                 contentDescription = "Tombol penelusuran suara. Ketuk dua kali untuk mencari musik dengan berbicara."
                             },

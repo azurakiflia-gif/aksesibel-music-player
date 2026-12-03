@@ -3,20 +3,32 @@ package com.kiffly.music.ui.navigation
 import android.view.View
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -66,10 +78,15 @@ import com.kiffly.music.ui.screens.settings.SettingsScreen
 import com.kiffly.music.ui.screens.splash.SplashScreen
 import com.kiffly.music.ui.theme.CyanAccent
 import com.kiffly.music.ui.theme.DarkBackground
+import com.kiffly.music.ui.theme.DarkSurfaceCard
 import com.kiffly.music.ui.theme.DarkSurfaceElevated
 import com.kiffly.music.ui.theme.PrimaryPurple
+import com.kiffly.music.ui.theme.PrimaryPurpleLight
+import com.kiffly.music.ui.theme.SuccessGreen
+import com.kiffly.music.ui.theme.TextMuted
 import com.kiffly.music.ui.theme.TextPrimary
 import com.kiffly.music.ui.theme.TextSecondary
+import com.kiffly.music.ui.util.LocalScreenReaderEnabled
 import com.kiffly.music.ui.viewmodel.AppUpdateUiState
 import com.kiffly.music.ui.viewmodel.DownloadViewModel
 import com.kiffly.music.ui.viewmodel.MusicViewModel
@@ -179,33 +196,107 @@ fun KifflyNavHost(
         when (val state = updateState) {
             is AppUpdateUiState.Available -> {
                 val sizeMb = if (state.info.sizeBytes > 0L) {
-                    String.format(" (%.1f MB)", state.info.sizeBytes / (1024.0 * 1024.0))
+                    String.format(java.util.Locale.US, " (%.1f MB)", state.info.sizeBytes / (1024.0 * 1024.0))
                 } else ""
                 AlertDialog(
                     onDismissRequest = { settingsViewModel.dismissUpdateDialog() },
                     containerColor = DarkSurfaceElevated,
                     title = {
-                        Text(
-                            text = "Pembaruan Tersedia",
-                            color = TextPrimary,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = null,
+                                tint = CyanAccent,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Pembaruan Tersedia!",
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp
+                            )
+                        }
                     },
                     text = {
-                        Column {
+                        Column(modifier = Modifier.fillMaxWidth()) {
                             Text(
                                 text = "Versi baru v${state.info.versionName}$sizeMb siap dipasang.",
                                 color = CyanAccent,
                                 fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.Bold
                             )
-                            if (state.info.releaseNotes.isNotBlank()) {
-                                Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "Playlist, riwayat, & unduhan Anda tetap aman.",
+                                color = SuccessGreen,
+                                fontSize = 11.sp
+                            )
+
+                            val sections = state.info.changelogSections
+                            if (sections.isNotEmpty() || state.info.releaseNotes.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(10.dp))
                                 Text(
-                                    text = state.info.releaseNotes.take(350),
-                                    color = TextSecondary,
-                                    fontSize = 13.sp
+                                    text = "Yang Baru di Pembaruan Ini:",
+                                    color = PrimaryPurpleLight,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
                                 )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Card(
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 260.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        if (sections.isNotEmpty()) {
+                                            sections.forEach { section ->
+                                                if (sections.size > 1) {
+                                                    Text(
+                                                        text = "Versi ${section.versionName}",
+                                                        color = CyanAccent,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                                section.bullets.forEach { bullet ->
+                                                    Row(verticalAlignment = Alignment.Top) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.CheckCircle,
+                                                            contentDescription = null,
+                                                            tint = CyanAccent,
+                                                            modifier = Modifier
+                                                                .padding(top = 2.dp)
+                                                                .size(14.dp)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(8.dp))
+                                                        Text(
+                                                            text = bullet,
+                                                            color = TextPrimary,
+                                                            fontSize = 12.sp,
+                                                            lineHeight = 17.sp
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            Text(
+                                                text = state.info.releaseNotes,
+                                                color = TextSecondary,
+                                                fontSize = 12.sp,
+                                                lineHeight = 17.sp
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     },
@@ -214,7 +305,7 @@ fun KifflyNavHost(
                             onClick = { settingsViewModel.downloadAndInstallUpdate(state.info) },
                             colors = ButtonDefaults.buttonColors(containerColor = PrimaryPurple)
                         ) {
-                            Text("Unduh & Pasang", color = TextPrimary)
+                            Text("Unduh & Pasang", color = TextPrimary, fontWeight = FontWeight.Bold)
                         }
                     },
                     dismissButton = {
@@ -428,17 +519,26 @@ fun KifflyNavHost(
             }
 
             // Global persistent YouTube player attached to Activity window;
-            // suppressed from TalkBack so native Compose controls stay quiet until navigated.
+            // suppressed from TalkBack only when a screen reader is active.
+            val screenReaderEnabled = LocalScreenReaderEnabled.current
             Box(modifier = playerBoxModifier) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
                         musicViewModel.playbackManager.getOrCreatePlayerView(ctx).apply {
-                            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                            importantForAccessibility = if (screenReaderEnabled) {
+                                View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                            } else {
+                                View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                            }
                         }
                     },
                     update = { view ->
-                        view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                        view.importantForAccessibility = if (screenReaderEnabled) {
+                            View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                        } else {
+                            View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                        }
                     }
                 )
             }

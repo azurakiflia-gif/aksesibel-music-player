@@ -45,6 +45,9 @@ import com.kiffly.music.ui.theme.DarkBackground
 import com.kiffly.music.ui.theme.PrimaryPurple
 import com.kiffly.music.ui.theme.TextMuted
 import com.kiffly.music.ui.theme.TextPrimary
+import com.kiffly.music.ui.util.LocalScreenReaderEnabled
+import com.kiffly.music.ui.util.talkBackDescription
+import com.kiffly.music.ui.util.talkBackHeading
 import com.kiffly.music.ui.viewmodel.MusicViewModel
 
 @Composable
@@ -59,6 +62,7 @@ fun PlaylistDetailScreen(
     val songs by songsFlow.collectAsState(initial = emptyList())
     val currentSong by viewModel.currentSong.collectAsState()
     val context = LocalContext.current
+    val screenReaderEnabled = LocalScreenReaderEnabled.current
 
     Column(
         modifier = Modifier
@@ -76,7 +80,7 @@ fun PlaylistDetailScreen(
             IconButton(onClick = onBack) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Kembali ke daftar playlist",
+                    contentDescription = talkBackDescription(screenReaderEnabled, "Kembali ke daftar playlist"),
                     tint = TextPrimary
                 )
             }
@@ -89,7 +93,7 @@ fun PlaylistDetailScreen(
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.semantics { heading() }
+                    modifier = Modifier.talkBackHeading(screenReaderEnabled)
                 )
                 Text(
                     text = "${songs.size} lagu",

@@ -28,6 +28,8 @@ import com.kiffly.music.ui.theme.DarkSurface
 import com.kiffly.music.ui.theme.PrimaryPurple
 import com.kiffly.music.ui.theme.TextMuted
 import com.kiffly.music.ui.theme.TextPrimary
+import com.kiffly.music.ui.util.LocalScreenReaderEnabled
+import com.kiffly.music.ui.util.talkBackSemantics
 
 data class NavItem(
     val title: String,
@@ -48,6 +50,7 @@ fun BottomNavBar(
     currentRoute: String?,
     onNavigate: (String) -> Unit
 ) {
+    val screenReaderEnabled = LocalScreenReaderEnabled.current
     NavigationBar(
         containerColor = DarkSurface,
         tonalElevation = 8.dp
@@ -61,7 +64,7 @@ fun BottomNavBar(
                         onNavigate(item.route)
                     }
                 },
-                modifier = Modifier.semantics {
+                modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
                     role = Role.Tab
                     contentDescription = item.title
                 },
