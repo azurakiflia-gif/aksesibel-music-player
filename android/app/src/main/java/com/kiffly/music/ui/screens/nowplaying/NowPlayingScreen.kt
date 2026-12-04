@@ -56,7 +56,6 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -72,8 +71,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -1016,7 +1013,7 @@ fun NowPlayingScreen(
         }
     }
 
-    // Dialog Pemisah Vokal & Instrumen AI (MVSEP Cloud / Server Demucs & MDX-Net)
+    // Dialog Pemisah Vokal & Instrumen AI (MVSEP Cloud)
     if (showAiSepDialog) {
         AiSeparationDialog(
             song = song,
@@ -1024,13 +1021,10 @@ fun NowPlayingScreen(
             isPlayerPlaying = isPlaying,
             state = aiSeparationState,
             stemDownloadProgress = stemDownloadProgress,
-            initialServerUrl = viewModel.getAiServerUrl(),
             hasMvsepToken = viewModel.getMvsepToken().isNotBlank(),
-            onSaveServerUrl = { viewModel.setAiServerUrl(it) },
             onStartMvsep = { model, fmtCode ->
                 viewModel.startMvsepSeparation(song, model, fmtCode)
             },
-            onStart = { engine, mode -> viewModel.startAiSeparation(song, engine, mode) },
             onCancel = { viewModel.cancelAiSeparation() },
             onPlayStem = { stem, jobId, onDone ->
                 val targetBase = (aiSeparationState as? AiSeparationUiState.Completed)?.baseSong ?: song
@@ -1069,26 +1063,17 @@ private fun AiSeparationDialog(
     isPlayerPlaying: Boolean,
     state: AiSeparationUiState,
     stemDownloadProgress: com.kiffly.music.ui.viewmodel.MusicViewModel.StemDownloadProgress?,
-    initialServerUrl: String,
     hasMvsepToken: Boolean,
-    onSaveServerUrl: (String) -> Unit,
     onStartMvsep: (com.kiffly.music.player.MvsepModelOption, String) -> Unit,
-    onStart: (engine: String, mode: String) -> Unit,
     onCancel: () -> Unit,
     onPlayStem: (com.kiffly.music.data.remote.dto.StemResultDto, String, () -> Unit) -> Unit,
     onSaveStem: (com.kiffly.music.data.remote.dto.StemResultDto, String, () -> Unit) -> Unit,
     onResetForAnother: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    var selectedProvider by remember { mutableStateOf("mvsep") } // "mvsep" or "custom"
     var selectedMvsepCategory by remember { mutableStateOf(com.kiffly.music.player.MvsepClient.CATEGORIES.first()) }
     var selectedMvsepModel by remember { mutableStateOf(com.kiffly.music.player.MvsepClient.MODELS.first()) }
     var selectedMvsepFormat by remember { mutableStateOf("0") } // "0" = MP3 320, "1" = WAV
-
-    var selectedEngine by remember { mutableStateOf("mdx") }
-    var selectedMode by remember { mutableStateOf("2stems") }
-    var serverUrlInput by remember(initialServerUrl) { mutableStateOf(initialServerUrl) }
-    var showServerField by remember { mutableStateOf(false) }
 
     var loadingPlayStemId by remember(state) { mutableStateOf<String?>(null) }
     var loadingSaveStemId by remember(state) { mutableStateOf<String?>(null) }
@@ -1147,53 +1132,15 @@ private fun AiSeparationDialog(
                             Spacer(modifier = Modifier.height(10.dp))
                         }
 
+                        val catModels = remember(selectedMvsepCategory) {
+                            com.kiffly.music.player.MvsepClient.modelsForCategory(selectedMvsepCategory)
+                        }
                         Text(
-                            text = "Layanan Pemroses",
+                            text = "1. Kategori (12 Pilihan)",
                             color = TextSecondary,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            FilterChip(
-                                selected = selectedProvider == "mvsep",
-                                onClick = { selectedProvider = "mvsep" },
-                                label = { Text("MVSEP AI (Cloud)", fontSize = 12.sp) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = PrimaryPurple,
-                                    selectedLabelColor = Color.White,
-                                    containerColor = DarkSurfaceCard,
-                                    labelColor = TextSecondary
-                                )
-                            )
-                            FilterChip(
-                                selected = selectedProvider == "custom",
-                                onClick = { selectedProvider = "custom" },
-                                label = { Text("Server Sendiri", fontSize = 12.sp) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = PrimaryPurple,
-                                    selectedLabelColor = Color.White,
-                                    containerColor = DarkSurfaceCard,
-                                    labelColor = TextSecondary
-                                )
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        if (selectedProvider == "mvsep") {
-                            val catModels = remember(selectedMvsepCategory) {
-                                com.kiffly.music.player.MvsepClient.modelsForCategory(selectedMvsepCategory)
-                            }
-                            Text(
-                                text = "1. Kategori (12 Pilihan)",
-                                color = TextSecondary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
                             Spacer(modifier = Modifier.height(6.dp))
                             Row(
                                 modifier = Modifier
@@ -1301,126 +1248,13 @@ private fun AiSeparationDialog(
                                 )
                             }
 
-                            if (!hasMvsepToken) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = "Token MVSEP belum diatur. Silakan isi di menu Pengaturan.",
-                                    color = Color(0xFFFFB4AB),
-                                    fontSize = 12.sp
-                                )
-                            }
-                        } else {
+                        if (!hasMvsepToken) {
+                            Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = "Pilih Mode Pemisahan",
-                                color = TextSecondary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
+                                text = "Token MVSEP belum diatur.",
+                                color = Color(0xFFFFB4AB),
+                                fontSize = 12.sp
                             )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                FilterChip(
-                                    selected = selectedMode == "2stems",
-                                    onClick = { selectedMode = "2stems" },
-                                    label = { Text("2 Trek (Vokal + Musik)", fontSize = 12.sp) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = PrimaryPurple,
-                                        selectedLabelColor = Color.White,
-                                        containerColor = DarkSurfaceCard,
-                                        labelColor = TextSecondary
-                                    )
-                                )
-                                FilterChip(
-                                    selected = selectedMode == "4stems",
-                                    onClick = {
-                                        selectedMode = "4stems"
-                                        selectedEngine = "demucs"
-                                    },
-                                    label = { Text("4 Trek (Lengkap)", fontSize = 12.sp) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = PrimaryPurple,
-                                        selectedLabelColor = Color.White,
-                                        containerColor = DarkSurfaceCard,
-                                        labelColor = TextSecondary
-                                    )
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            Text(
-                                text = "Mesin AI",
-                                color = TextSecondary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                FilterChip(
-                                    selected = selectedEngine == "mdx",
-                                    onClick = {
-                                        selectedEngine = "mdx"
-                                        selectedMode = "2stems"
-                                    },
-                                    label = { Text("MDX-Net (Cepat)", fontSize = 12.sp) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = CyanAccent.copy(alpha = 0.25f),
-                                        selectedLabelColor = CyanAccent,
-                                        containerColor = DarkSurfaceCard,
-                                        labelColor = TextSecondary
-                                    )
-                                )
-                                FilterChip(
-                                    selected = selectedEngine == "demucs",
-                                    onClick = { selectedEngine = "demucs" },
-                                    label = { Text("Demucs (Multi-Trek)", fontSize = 12.sp) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = CyanAccent.copy(alpha = 0.25f),
-                                        selectedLabelColor = CyanAccent,
-                                        containerColor = DarkSurfaceCard,
-                                        labelColor = TextSecondary
-                                    )
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            TextButton(
-                                onClick = { showServerField = !showServerField },
-                                modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
-                                    contentDescription = "Atur alamat server AI"
-                                }
-                            ) {
-                                Text(
-                                    text = if (showServerField) "Sembunyikan Alamat Server" else "Server AI: $serverUrlInput",
-                                    color = TextMuted,
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            if (showServerField) {
-                                OutlinedTextField(
-                                    value = serverUrlInput,
-                                    onValueChange = { serverUrlInput = it },
-                                    singleLine = true,
-                                    placeholder = { Text("https://...hf.space/", color = TextMuted) },
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedTextColor = TextPrimary,
-                                        unfocusedTextColor = TextPrimary,
-                                        focusedBorderColor = CyanAccent,
-                                        unfocusedBorderColor = TextMuted
-                                    ),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                            }
                         }
 
                         Spacer(modifier = Modifier.height(10.dp))
@@ -1437,12 +1271,7 @@ private fun AiSeparationDialog(
                             }
                             Button(
                                 onClick = {
-                                    if (selectedProvider == "mvsep") {
-                                        onStartMvsep(selectedMvsepModel, selectedMvsepFormat)
-                                    } else {
-                                        onSaveServerUrl(serverUrlInput)
-                                        onStart(selectedEngine, selectedMode)
-                                    }
+                                    onStartMvsep(selectedMvsepModel, selectedMvsepFormat)
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = PrimaryPurple),
                                 shape = RoundedCornerShape(10.dp),

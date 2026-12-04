@@ -4,20 +4,13 @@ import android.content.Context
 import android.net.Uri
 import com.kiffly.music.data.model.Song
 import com.kiffly.music.data.remote.ApiClient
-import com.kiffly.music.data.remote.dto.SeparationEnginesDto
 import com.kiffly.music.data.remote.dto.SeparationJobDto
 import com.kiffly.music.data.remote.dto.StemResultDto
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.MediaType.Companion.toMediaTypeOrNull
-import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.asRequestBody
-import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
@@ -43,7 +36,6 @@ class AiSeparatorManager(
     private val apiClient: ApiClient
 ) {
     private val stemsCacheDir = File(context.cacheDir, "ai_stems").apply { mkdirs() }
-    private val textType = "text/plain".toMediaType()
     private val youtubeCache = YouTubeAudioCacheManager(context)
     private val downloadHttp = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -52,19 +44,6 @@ class AiSeparatorManager(
 
     @Volatile
     private var activeMvsepHash: String = ""
-
-    suspend fun checkEngines(): Result<SeparationEnginesDto> = withContext(Dispatchers.IO) {
-        try {
-            val resp = apiClient.aiApi.getSeparationEngines()
-            if (resp.success) {
-                Result.success(resp.engines)
-            } else {
-                Result.failure(Exception("Server AI tidak merespons"))
-            }
-        } catch (e: Exception) {
-            Result.failure(Exception("Tidak dapat terhubung ke server AI: ${e.localizedMessage ?: "periksa URL server"}"))
-        }
-    }
 
     suspend fun separateWithMvsep(
         song: Song,
@@ -134,89 +113,6 @@ class AiSeparatorManager(
         }
     }
 
-    suspend fun separateSong(
-        song: Song,
-        engine: String,
-        mode: String,
-        onProgress: (step: String, progress: Float, engineUsed: String) -> Unit
-    ): Result<SeparationJobDto> = withContext(Dispatchers.IO) {
-        var tempUploadFile: File? = null
-        try {
-            val effectiveEngine = if (mode == "4stems" && engine == "mdx") "demucs" else engine
-            onProgress("Menghubungkan ke server AI...", 5f, effectiveEngine)
-
-            val localPath = song.localFilePath
-            var filePart: MultipartBody.Part? = null
-            var videoIdParam = ""
-
-            if (!localPath.isNullOrBlank()) {
-                val preparedFile = resolveLocalUploadFile(localPath)
-                    ?: return@withContext Result.failure(Exception("File audio lokal tidak dapat dibaca untuk diunggah"))
-                if (preparedFile.parentFile == context.cacheDir) {
-                    tempUploadFile = preparedFile
-                }
-                onProgress("Mengunggah audio ke server AI...", 15f, effectiveEngine)
-                val body = preparedFile.asRequestBody("audio/*".toMediaTypeOrNull())
-                filePart = MultipartBody.Part.createFormData("file", preparedFile.name, body)
-            } else {
-                if (song.id.isBlank() || song.id.startsWith("local_")) {
-                    return@withContext Result.failure(Exception("Sumber audio tidak valid"))
-                }
-                val cachedFile = youtubeCache.getCachedFile(song.id)
-                if (cachedFile != null) {
-                    onProgress("Mengunggah audio cache ke server AI...", 15f, effectiveEngine)
-                    val body = cachedFile.asRequestBody("audio/*".toMediaTypeOrNull())
-                    filePart = MultipartBody.Part.createFormData("file", cachedFile.name, body)
-                } else {
-                    videoIdParam = song.id
-                }
-            }
-
-            val startResp = apiClient.aiApi.startSeparation(
-                file = filePart,
-                videoId = videoIdParam.toRequestBody(textType),
-                engine = effectiveEngine.toRequestBody(textType),
-                mode = mode.toRequestBody(textType),
-                title = song.title.ifBlank { "Lagu" }.toRequestBody(textType)
-            )
-
-            if (!startResp.success) {
-                return@withContext Result.failure(Exception("Server gagal memulai pemisahan audio"))
-            }
-
-            tempUploadFile?.delete()
-            tempUploadFile = null
-
-            val jobId = startResp.jobId
-            var usedEngine = startResp.engineUsed
-
-            while (true) {
-                delay(1800L)
-                val statusResp = apiClient.aiApi.getSeparationStatus(jobId)
-                val job = statusResp.job
-                if (job.engineUsed.isNotBlank()) usedEngine = job.engineUsed
-                onProgress(job.step.ifBlank { "Memproses pemisahan audio..." }, job.progress, usedEngine)
-
-                when (job.status.lowercase()) {
-                    "completed" -> return@withContext Result.success(job)
-                    "failed" -> return@withContext Result.failure(
-                        Exception(job.error ?: "Pemisahan audio gagal di server")
-                    )
-                }
-            }
-            @Suppress("UNREACHABLE_CODE")
-            Result.failure(Exception("Terhenti"))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(
-                Exception(e.localizedMessage ?: "Gagal terhubung ke server AI pemisah vokal")
-            )
-        } finally {
-            tempUploadFile?.delete()
-        }
-    }
-
     suspend fun downloadStemToCache(
         jobId: String,
         stem: StemResultDto,
@@ -232,7 +128,7 @@ class AiSeparatorManager(
                     return@withContext Result.success(target)
                 }
 
-                val base = apiClient.aiServerUrl.trimEnd('/')
+                val base = apiClient.baseUrl.trimEnd('/')
                 val fullUrl = if (stem.url.startsWith("http")) {
                     stem.url
                 } else {
@@ -240,24 +136,18 @@ class AiSeparatorManager(
                 }
 
                 val tmp = File(stemsCacheDir, "$safeFile.part")
-                if (stem.url.startsWith("http") && stem.url.contains("mvsep.com", ignoreCase = true)) {
-                    val req = Request.Builder()
-                        .url(fullUrl)
-                        .get()
-                        .header("User-Agent", "Mozilla/5.0")
-                        .build()
-                    downloadHttp.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) {
-                            return@withContext Result.failure(Exception("Gagal mengunduh stem (HTTP ${resp.code})"))
-                        }
-                        val body = resp.body ?: return@withContext Result.failure(Exception("Respon unduhan kosong"))
-                        val totalBytes = body.contentLength().takeIf { it > 0L } ?: stem.sizeBytes
-                        copyStreamWithProgress(body.byteStream(), tmp, totalBytes, onProgress)
+                val req = Request.Builder()
+                    .url(fullUrl)
+                    .get()
+                    .header("User-Agent", "Mozilla/5.0")
+                    .build()
+                downloadHttp.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        return@withContext Result.failure(Exception("Gagal mengunduh stem (HTTP ${resp.code})"))
                     }
-                } else {
-                    val respBody = apiClient.aiApi.downloadFromUrl(fullUrl)
-                    val totalBytes = respBody.contentLength().takeIf { it > 0L } ?: stem.sizeBytes
-                    copyStreamWithProgress(respBody.byteStream(), tmp, totalBytes, onProgress)
+                    val body = resp.body ?: return@withContext Result.failure(Exception("Respon unduhan kosong"))
+                    val totalBytes = body.contentLength().takeIf { it > 0L } ?: stem.sizeBytes
+                    copyStreamWithProgress(body.byteStream(), tmp, totalBytes, onProgress)
                 }
 
                 if (tmp.length() <= 1024L) {

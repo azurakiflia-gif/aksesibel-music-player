@@ -170,12 +170,6 @@ class MusicViewModel(
 
     private var aiSeparationJob: Job? = null
 
-    fun getAiServerUrl(): String = downloadRepository.apiClient.aiServerUrl
-
-    fun setAiServerUrl(url: String) {
-        downloadRepository.apiClient.aiServerUrl = url
-    }
-
     fun getMvsepToken(): String = downloadRepository.apiClient.mvsepApiToken
 
     fun setMvsepToken(token: String) {
@@ -206,35 +200,6 @@ class MusicViewModel(
             }.onFailure { err ->
                 _aiSeparationState.value = AiSeparationUiState.Error(
                     err.message ?: "Gagal memisahkan audio di MVSEP"
-                )
-            }
-        }
-    }
-
-    fun startAiSeparation(song: Song, engine: String, mode: String) {
-        aiSeparationJob?.cancel()
-        _aiSeparationState.value = AiSeparationUiState.Running(
-            step = "Menghubungkan ke server AI...",
-            progress = 5f,
-            engineUsed = if (mode == "4stems") "demucs" else engine
-        )
-        aiSeparationJob = viewModelScope.launch {
-            val result = downloadRepository.aiSeparatorManager.separateSong(
-                song = song,
-                engine = engine,
-                mode = mode
-            ) { step, progress, engineUsed ->
-                _aiSeparationState.value = AiSeparationUiState.Running(
-                    step = step,
-                    progress = progress,
-                    engineUsed = engineUsed
-                )
-            }
-            result.onSuccess { job ->
-                _aiSeparationState.value = AiSeparationUiState.Completed(baseSong = song, job = job)
-            }.onFailure { err ->
-                _aiSeparationState.value = AiSeparationUiState.Error(
-                    err.message ?: "Gagal memisahkan audio"
                 )
             }
         }

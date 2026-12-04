@@ -119,7 +119,9 @@ class SeparatorService:
         )
         self.model_cache_dir.mkdir(parents=True, exist_ok=True)
         self.jobs: Dict[str, SeparationJob] = {}
-        self.executor = ThreadPoolExecutor(max_workers=1)
+        # Di server 16 GB RAM (mis. Hugging Face CPU Basic), 2 worker aman untuk MDX-Net/Demucs tanpa antrean 1-per-1
+        workers = max(1, min(4, int(os.getenv("SEPARATOR_MAX_WORKERS", "2"))))
+        self.executor = ThreadPoolExecutor(max_workers=workers)
 
     def _cleanup_expired_jobs(self, max_age_sec: int = 7200) -> None:
         now = time.time()
@@ -283,10 +285,12 @@ class SeparatorService:
                     )
                 )
 
-            # Cleanup heavy intermediate files to save disk space
+            # Cleanup heavy intermediate & uploaded source files to preserve free server disk space
             shutil.rmtree(raw_out_dir, ignore_errors=True)
             if prepared_wav.exists():
                 prepared_wav.unlink(missing_ok=True)
+            if job.source_path and job.source_path.exists():
+                job.source_path.unlink(missing_ok=True)
 
             job.stems = final_stems
             job.status = "completed"
@@ -354,6 +358,7 @@ class SeparatorService:
         cmd = [
             sys.executable, "-m", "demucs.separate",
             "-n", model_name,
+            "-d", "cpu",
             "--out", str(raw_out_dir),
         ]
         if mode != "4stems":

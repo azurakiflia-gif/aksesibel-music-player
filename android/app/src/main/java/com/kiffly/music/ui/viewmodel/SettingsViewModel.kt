@@ -91,17 +91,8 @@ class SettingsViewModel(
     private val _serverUrl = MutableStateFlow(apiClient.baseUrl)
     val serverUrl: StateFlow<String> = _serverUrl.asStateFlow()
 
-    private val _aiServerUrl = MutableStateFlow(apiClient.aiServerUrl)
-    val aiServerUrl: StateFlow<String> = _aiServerUrl.asStateFlow()
-
     private val _mvsepToken = MutableStateFlow(apiClient.mvsepApiToken)
     val mvsepToken: StateFlow<String> = _mvsepToken.asStateFlow()
-
-    private val _aiServerStatusMessage = MutableStateFlow<String?>(null)
-    val aiServerStatusMessage: StateFlow<String?> = _aiServerStatusMessage.asStateFlow()
-
-    private val _isCheckingAiServer = MutableStateFlow(false)
-    val isCheckingAiServer: StateFlow<Boolean> = _isCheckingAiServer.asStateFlow()
 
     fun setServerUrl(url: String) {
         var clean = url.trim()
@@ -115,45 +106,9 @@ class SettingsViewModel(
         _serverUrl.value = clean
     }
 
-    fun setAiServerUrl(url: String) {
-        apiClient.aiServerUrl = url.trim()
-        _aiServerUrl.value = apiClient.aiServerUrl
-        _aiServerStatusMessage.value = null
-    }
-
     fun setMvsepToken(token: String) {
         apiClient.mvsepApiToken = token.trim()
         _mvsepToken.value = apiClient.mvsepApiToken
-    }
-
-    fun checkAiServerConnection() {
-        if (_isCheckingAiServer.value) return
-        _isCheckingAiServer.value = true
-        _aiServerStatusMessage.value = null
-        viewModelScope.launch {
-            try {
-                val resp = withContext(Dispatchers.IO) {
-                    apiClient.aiApi.getSeparationEngines()
-                }
-                if (resp.success) {
-                    val list = buildList {
-                        if (resp.engines.mdx) add("MDX-Net")
-                        if (resp.engines.demucs) add("Demucs")
-                    }
-                    _aiServerStatusMessage.value = if (list.isNotEmpty()) {
-                        "Terhubung (${resp.engines.device.uppercase()}) • Engine: ${list.joinToString(", ")}"
-                    } else {
-                        "Server terhubung, tetapi engine MDX-Net / Demucs belum terpasang."
-                    }
-                } else {
-                    _aiServerStatusMessage.value = "Server merespons tetapi belum siap."
-                }
-            } catch (e: Exception) {
-                _aiServerStatusMessage.value = "Gagal terhubung: ${e.localizedMessage ?: "Periksa alamat server"}"
-            } finally {
-                _isCheckingAiServer.value = false
-            }
-        }
     }
 
     // Actual storage path info

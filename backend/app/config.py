@@ -39,11 +39,18 @@ for base in ffmpeg_candidates:
                 os.environ["PATH"] = deno_dir + os.pathsep + os.environ.get("PATH", "")
             break
 
+_raw_download_dir = os.getenv("DOWNLOAD_DIR", "downloads")
+_resolved_download_dir = (
+    Path(_raw_download_dir)
+    if Path(_raw_download_dir).is_absolute()
+    else (BASE_DIR / _raw_download_dir)
+)
+
 class Settings(BaseModel):
     youtube_api_key: str = os.getenv("YOUTUBE_API_KEY", "")
     host: str = os.getenv("HOST", "0.0.0.0")
     port: int = int(os.getenv("PORT", "8000"))
-    download_dir: Path = BASE_DIR / os.getenv("DOWNLOAD_DIR", "downloads")
+    download_dir: Path = _resolved_download_dir
     max_download_size_mb: int = int(os.getenv("MAX_DOWNLOAD_SIZE_MB", "250"))
     allowed_origins: list[str] = ["*"]
     ytdlp_source: str = resolved_ytdlp_source
