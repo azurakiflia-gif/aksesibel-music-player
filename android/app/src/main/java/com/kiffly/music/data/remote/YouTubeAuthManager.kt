@@ -124,9 +124,12 @@ class YouTubeAuthManager(context: Context) {
 
     private val prefs: SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val settingsPrefs: SharedPreferences =
+        context.getSharedPreferences("kiffly_user_settings", Context.MODE_PRIVATE)
 
     companion object {
         const val PREFS_NAME = "kiffly_youtube_auth"
+        const val PREF_MUSIC_ONLY_RECS = "pref_youtube_music_only_recs"
         private const val KEY_COOKIE = "yt_cookie_header"
         private const val KEY_ACCOUNT_NAME = "yt_account_name"
         private const val KEY_ACCOUNT_HANDLE = "yt_account_handle"
@@ -142,6 +145,18 @@ class YouTubeAuthManager(context: Context) {
 
     private val _authState = MutableStateFlow(loadAuthState())
     val authState: StateFlow<YouTubeAuthState> = _authState.asStateFlow()
+
+    private val _musicOnlyRecommendations = MutableStateFlow(
+        settingsPrefs.getBoolean(PREF_MUSIC_ONLY_RECS, true)
+    )
+    val musicOnlyRecommendations: StateFlow<Boolean> = _musicOnlyRecommendations.asStateFlow()
+
+    fun isMusicOnlyRecommendationsEnabled(): Boolean = _musicOnlyRecommendations.value
+
+    fun setMusicOnlyRecommendations(enabled: Boolean) {
+        _musicOnlyRecommendations.value = enabled
+        settingsPrefs.edit().putBoolean(PREF_MUSIC_ONLY_RECS, enabled).apply()
+    }
 
     private fun loadAuthState(): YouTubeAuthState {
         val cookie = prefs.getString(KEY_COOKIE, "").orEmpty()

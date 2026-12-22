@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
@@ -108,6 +109,7 @@ fun SettingsScreen(
     val cacheStatusMessage by viewModel.cacheStatusMessage.collectAsState()
     val updateState by viewModel.updateState.collectAsState()
     val youtubeAuthState by viewModel.youtubeAuthState.collectAsState()
+    val musicOnlyRecs by viewModel.musicOnlyRecommendations.collectAsState()
     val isSyncingYouTube by viewModel.isSyncingYouTube.collectAsState()
     val youtubeStatusMessage by viewModel.youtubeStatusMessage.collectAsState()
     var showChangelogDialog by remember { mutableStateOf(false) }
@@ -502,6 +504,83 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // 0b. Saklar Rekomendasi Musik Saja
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = DarkSurfaceElevated)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(CyanAccent.copy(alpha = 0.15f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MusicNote,
+                            contentDescription = null,
+                            tint = CyanAccent,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(14.dp))
+
+                    Column {
+                        Text(
+                            text = "Rekomendasi Musik Saja",
+                            color = TextPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = if (musicOnlyRecs) {
+                                "Aktif (Beranda memprioritaskan musik & lagu saja dari YouTube Music / filter Musik)"
+                            } else {
+                                "Nonaktif (Beranda menampilkan semua rekomendasi tontonan dari akun YouTube)"
+                            },
+                            color = TextSecondary,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp
+                        )
+                    }
+                }
+
+                Switch(
+                    checked = musicOnlyRecs,
+                    onCheckedChange = { viewModel.setMusicOnlyRecommendations(it) },
+                    modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
+                        contentDescription = if (musicOnlyRecs) {
+                            "Rekomendasi musik saja, aktif"
+                        } else {
+                            "Rekomendasi musik saja, nonaktif"
+                        }
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = CyanAccent,
+                        uncheckedThumbColor = TextMuted,
+                        uncheckedTrackColor = DarkSurfaceCard
+                    )
+                )
             }
         }
 

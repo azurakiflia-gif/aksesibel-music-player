@@ -22,7 +22,9 @@ data class YouTubeFeedPage(
     val nextContinuationToken: String? = null,
     val apiKey: String? = null,
     val clientVersion: String = "2.20241201.00.00",
-    val isPersonalized: Boolean = false
+    val isPersonalized: Boolean = false,
+    val isMusicOnly: Boolean = false,
+    val feedSource: String = "youtube_home" // "youtube_music", "youtube_music_chip", "youtube_home", "seed"
 )
 
 data class YouTubePlaylistDetailPage(

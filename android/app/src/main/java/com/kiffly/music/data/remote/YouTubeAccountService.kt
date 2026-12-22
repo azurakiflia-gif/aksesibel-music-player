@@ -82,7 +82,9 @@ class YouTubeAccountService(
             jsonRoot: JsonObject,
             apiKey: String = "",
             clientVersion: String = DEFAULT_CLIENT_VERSION,
-            isPersonalized: Boolean = true
+            isPersonalized: Boolean = true,
+            isMusicOnly: Boolean = false,
+            feedSource: String = "youtube_home"
         ): YouTubeFeedPage {
             val songs = mutableListOf<Song>()
             val seenIds = mutableSetOf<String>()
@@ -93,8 +95,245 @@ class YouTubeAccountService(
                 nextContinuationToken = nextToken,
                 apiKey = apiKey.ifBlank { null },
                 clientVersion = clientVersion.ifBlank { DEFAULT_CLIENT_VERSION },
-                isPersonalized = isPersonalized
+                isPersonalized = isPersonalized,
+                isMusicOnly = isMusicOnly,
+                feedSource = feedSource
             )
+        }
+
+        internal fun extractMusicChipContinuationToken(jsonRoot: JsonObject): String? {
+            var token: String? = null
+            fun walk(el: JsonElement?) {
+                if (token != null || el == null || el.isJsonNull) return
+                when {
+                    el.isJsonObject -> {
+                        val obj = el.asJsonObject
+                        if (obj.has("chipCloudChipRenderer") && obj.get("chipCloudChipRenderer").isJsonObject) {
+                            val chip = obj.getAsJsonObject("chipCloudChipRenderer")
+                            val label = extractText(chip.get("text")).trim()
+                            if (label.equals("Musik", ignoreCase = true) || label.equals("Music", ignoreCase = true)) {
+                                val candidate = chip.getAsJsonObject("navigationEndpoint")
+                                    ?.getAsJsonObject("continuationCommand")
+                                    ?.get("token")?.asString?.trim()
+                                    ?: chip.getAsJsonObject("navigationEndpoint")
+                                        ?.getAsJsonObject("continuationEndpoint")
+                                        ?.getAsJsonObject("continuationCommand")
+                                        ?.get("token")?.asString?.trim()
+                                if (!candidate.isNullOrBlank()) {
+                                    token = candidate
+                                    return
+                                }
+                            }
+                        }
+                        for (entry in obj.entrySet()) {
+                            walk(entry.value)
+                            if (token != null) return
+                        }
+                    }
+                    el.isJsonArray -> {
+                        val arr = el.asJsonArray
+                        for (i in 0 until arr.size()) {
+                            walk(arr.get(i))
+                            if (token != null) return
+                        }
+                    }
+                }
+            }
+            walk(jsonRoot)
+            return token
+        }
+
+        internal fun parseMusicHomeJson(
+            jsonRoot: JsonObject,
+            apiKey: String = "",
+            clientVersion: String = "1.20241201.01.00"
+        ): YouTubeFeedPage {
+            val songs = mutableListOf<Song>()
+            val seenIds = mutableSetOf<String>()
+            collectMusicItemsRecursively(jsonRoot, seenIds, songs, maxItems = 80)
+            val nextToken = extractMusicContinuationToken(jsonRoot)
+            return YouTubeFeedPage(
+                songs = songs,
+                nextContinuationToken = nextToken,
+                apiKey = apiKey.ifBlank { null },
+                clientVersion = clientVersion.ifBlank { "1.20241201.01.00" },
+                isPersonalized = true,
+                isMusicOnly = true,
+                feedSource = "youtube_music"
+            )
+        }
+
+        private fun collectMusicItemsRecursively(
+            element: JsonElement?,
+            seenIds: MutableSet<String>,
+            out: MutableList<Song>,
+            maxItems: Int = 80
+        ) {
+            if (element == null || element.isJsonNull || out.size >= maxItems) return
+            when {
+                element.isJsonObject -> {
+                    val obj = element.asJsonObject
+                    if (obj.has("musicResponsiveListItemRenderer") && obj.get("musicResponsiveListItemRenderer").isJsonObject) {
+                        parseMusicResponsiveListItem(obj.getAsJsonObject("musicResponsiveListItemRenderer"))?.let { song ->
+                            if (seenIds.add(song.id)) out.add(song)
+                        }
+                        return
+                    }
+                    if (obj.has("musicTwoRowItemRenderer") && obj.get("musicTwoRowItemRenderer").isJsonObject) {
+                        parseMusicTwoRowItem(obj.getAsJsonObject("musicTwoRowItemRenderer"))?.let { song ->
+                            if (seenIds.add(song.id)) out.add(song)
+                        }
+                        return
+                    }
+                    for (entry in obj.entrySet()) {
+                        collectMusicItemsRecursively(entry.value, seenIds, out, maxItems)
+                        if (out.size >= maxItems) return
+                    }
+                }
+                element.isJsonArray -> {
+                    val arr = elArray(element)
+                    for (i in 0 until arr.size()) {
+                        collectMusicItemsRecursively(arr.get(i), seenIds, out, maxItems)
+                        if (out.size >= maxItems) return
+                    }
+                }
+            }
+        }
+
+        private fun elArray(element: JsonElement): JsonArray = element.asJsonArray
+
+        private fun parseMusicResponsiveListItem(item: JsonObject): Song? {
+            val videoId = item.getAsJsonObject("playlistItemData")?.get("videoId")?.asString?.trim()
+                ?.takeIf { it.length == 11 }
+                ?: item.getAsJsonObject("overlay")
+                    ?.getAsJsonObject("musicItemThumbnailOverlayRenderer")
+                    ?.getAsJsonObject("content")
+                    ?.getAsJsonObject("musicPlayButtonRenderer")
+                    ?.getAsJsonObject("playNavigationEndpoint")
+                    ?.getAsJsonObject("watchEndpoint")
+                    ?.get("videoId")?.asString?.trim()?.takeIf { it.length == 11 }
+                ?: return null
+
+            val flexCols = item.getAsJsonArray("flexColumns") ?: return null
+            val title = flexCols.takeIf { it.size() > 0 }
+                ?.get(0)?.asJsonObject
+                ?.getAsJsonObject("musicResponsiveListItemFlexColumnRenderer")
+                ?.getAsJsonObject("text")?.let { extractText(it) }
+                ?.takeIf { it.isNotBlank() } ?: return null
+
+            val metaRuns = flexCols.takeIf { it.size() > 1 }
+                ?.get(1)?.asJsonObject
+                ?.getAsJsonObject("musicResponsiveListItemFlexColumnRenderer")
+                ?.getAsJsonObject("text")
+                ?.getAsJsonArray("runs")
+
+            var artist = "YouTube Music"
+            var durationRaw: String? = null
+            if (metaRuns != null) {
+                for (i in 0 until metaRuns.size()) {
+                    val txt = metaRuns.get(i)?.asJsonObject?.get("text")?.asString?.trim().orEmpty()
+                    if (txt.isBlank() || txt == "•" || txt == "·") continue
+                    if (txt.matches(Regex("^\\d{1,2}:\\d{2}(:\\d{2})?$"))) {
+                        durationRaw = txt
+                    } else if (artist == "YouTube Music" &&
+                        !txt.equals("Lagu", ignoreCase = true) &&
+                        !txt.equals("Song", ignoreCase = true) &&
+                        !txt.equals("Video", ignoreCase = true) &&
+                        !txt.contains("ditonton", ignoreCase = true) &&
+                        !txt.contains("plays", ignoreCase = true) &&
+                        !txt.contains("putar", ignoreCase = true) &&
+                        !txt.contains("views", ignoreCase = true)
+                    ) {
+                        artist = txt
+                    }
+                }
+            }
+
+            // Also check fixedColumns for duration
+            if (durationRaw.isNullOrBlank()) {
+                val fixedCols = item.getAsJsonArray("fixedColumns")
+                val fixedText = fixedCols?.takeIf { it.size() > 0 }
+                    ?.get(0)?.asJsonObject
+                    ?.getAsJsonObject("musicResponsiveListItemFixedColumnRenderer")
+                    ?.getAsJsonObject("text")?.let { extractText(it) }
+                    ?.trim()
+                if (!fixedText.isNullOrBlank() && fixedText.matches(Regex("^\\d{1,2}:\\d{2}(:\\d{2})?$"))) {
+                    durationRaw = fixedText
+                }
+            }
+
+            val cleanDuration = normalizeDurationText(durationRaw)
+            return Song(
+                id = videoId,
+                title = title,
+                artist = artist,
+                duration = cleanDuration,
+                durationSeconds = parseDurationToSeconds(cleanDuration),
+                thumbnailUrl = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+                isDownloaded = false
+            )
+        }
+
+        private fun parseMusicTwoRowItem(item: JsonObject): Song? {
+            // Only keep directly playable music video/song items (skip albums/playlists without watchEndpoint)
+            val watchEndpoint = item.getAsJsonObject("navigationEndpoint")
+                ?.getAsJsonObject("watchEndpoint")
+                ?: item.getAsJsonObject("thumbnailOverlay")
+                    ?.getAsJsonObject("musicItemThumbnailOverlayRenderer")
+                    ?.getAsJsonObject("content")
+                    ?.getAsJsonObject("musicPlayButtonRenderer")
+                    ?.getAsJsonObject("playNavigationEndpoint")
+                    ?.getAsJsonObject("watchEndpoint")
+            val videoId = watchEndpoint?.get("videoId")?.asString?.trim()
+                ?.takeIf { it.length == 11 } ?: return null
+
+            val title = extractText(item.get("title")).takeIf { it.isNotBlank() } ?: return null
+            val subtitleRuns = item.getAsJsonObject("subtitle")?.getAsJsonArray("runs")
+            var artist = "YouTube Music"
+            if (subtitleRuns != null) {
+                for (i in 0 until subtitleRuns.size()) {
+                    val txt = subtitleRuns.get(i)?.asJsonObject?.get("text")?.asString?.trim().orEmpty()
+                    if (txt.isBlank() || txt == "•" || txt == "·") continue
+                    if (!txt.equals("Lagu", ignoreCase = true) &&
+                        !txt.equals("Song", ignoreCase = true) &&
+                        !txt.equals("Video", ignoreCase = true) &&
+                        !txt.contains("ditonton", ignoreCase = true) &&
+                        !txt.contains("views", ignoreCase = true) &&
+                        !txt.contains("plays", ignoreCase = true)
+                    ) {
+                        artist = txt
+                        break
+                    }
+                }
+            }
+
+            val thumb = extractLargestThumbnail(
+                item.getAsJsonObject("thumbnailRenderer")
+                    ?.getAsJsonObject("musicThumbnailRenderer")
+                    ?.getAsJsonObject("thumbnail")
+            ).ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" }
+
+            return Song(
+                id = videoId,
+                title = title,
+                artist = artist,
+                duration = "00:00",
+                durationSeconds = 0L,
+                thumbnailUrl = thumb,
+                isDownloaded = false
+            )
+        }
+
+        private fun extractMusicContinuationToken(jsonRoot: JsonObject): String? {
+            val sectionList = findObjectByKey(jsonRoot, "sectionListRenderer")
+            val continuations = sectionList?.getAsJsonArray("continuations")
+            if (continuations != null && continuations.size() > 0) {
+                val token = continuations.get(0)?.asJsonObject
+                    ?.getAsJsonObject("nextContinuationData")
+                    ?.get("continuation")?.asString?.trim()
+                if (!token.isNullOrBlank()) return token
+            }
+            return extractLastContinuationToken(jsonRoot)
         }
 
         internal fun parsePlaylistsJson(jsonRoot: JsonObject): List<YouTubePlaylist> {
@@ -873,6 +1112,127 @@ class YouTubeAccountService(
             }
         }
 
+    private fun postYouTubeMusicInnertube(
+        endpoint: String,
+        bodyModifier: JsonObject.() -> Unit,
+        config: SessionConfig,
+        queryContinuation: String? = null
+    ): Result<JsonObject> {
+        val apiKey = config.apiKey
+        if (apiKey.isBlank()) {
+            return Result.failure(Exception("Konfigurasi sesi YouTube tidak tersedia."))
+        }
+        val musicOrigin = "https://music.youtube.com"
+        val musicClientVersion = "1.20241201.01.00"
+        val url = buildString {
+            append("$musicOrigin/youtubei/v1/$endpoint?key=$apiKey&prettyPrint=false")
+            if (!queryContinuation.isNullOrBlank()) {
+                append("&ctoken=$queryContinuation&continuation=$queryContinuation&type=next")
+            }
+        }
+        val payload = JsonObject().apply {
+            val clientObj = JsonObject().apply {
+                addProperty("clientName", "WEB_REMIX")
+                addProperty("clientVersion", musicClientVersion)
+                addProperty("hl", "id")
+                addProperty("gl", "ID")
+                if (config.visitorData.isNotBlank()) {
+                    addProperty("visitorData", config.visitorData)
+                }
+            }
+            val userObj = JsonObject().apply {
+                addProperty("lockedSafetyMode", false)
+                if (config.delegatedSessionId.isNotBlank()) {
+                    addProperty("onBehalfOfUser", config.delegatedSessionId)
+                }
+            }
+            add("context", JsonObject().apply {
+                add("client", clientObj)
+                add("user", userObj)
+            })
+            bodyModifier()
+        }
+
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .header("User-Agent", DESKTOP_UA)
+            .header("Content-Type", "application/json")
+            .header("Accept-Language", "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7")
+
+        authManager.buildAuthHeaders(origin = musicOrigin).forEach { (k, v) ->
+            reqBuilder.header(k, v)
+        }
+        reqBuilder.header("X-YouTube-Client-Name", "67")
+        reqBuilder.header("X-YouTube-Client-Version", musicClientVersion)
+
+        return try {
+            client.newCall(reqBuilder.build()).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    Log.w(TAG, "YouTube Music InnerTube $endpoint HTTP ${resp.code}")
+                    return Result.failure(Exception("YouTube Music HTTP ${resp.code}"))
+                }
+                @Suppress("DEPRECATION")
+                val json = JsonParser().parse(raw).asJsonObject
+                Result.success(json)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "YouTube Music InnerTube $endpoint failed: ${e.message}")
+            Result.failure(Exception("Gagal memuat rekomendasi YouTube Music."))
+        }
+    }
+
+    suspend fun fetchMusicRecommendations(): Result<YouTubeFeedPage> = withContext(Dispatchers.IO) {
+        if (!authManager.isLoggedIn()) {
+            return@withContext Result.failure(Exception("Belum masuk ke akun YouTube."))
+        }
+        val config = ensureSessionConfig()
+
+        // 1. Primary: personalized YouTube Music Home (FEmusic_home)
+        val musicRes = postYouTubeMusicInnertube(
+            endpoint = "browse",
+            bodyModifier = { addProperty("browseId", "FEmusic_home") },
+            config = config
+        )
+        musicRes.getOrNull()?.let { json ->
+            val page = parseMusicHomeJson(jsonRoot = json, apiKey = config.apiKey)
+            if (page.songs.isNotEmpty()) {
+                return@withContext Result.success(page)
+            }
+        }
+
+        // 2. Fallback: YouTube Home (FEwhat_to_watch) filtered by the "Musik" / "Music" chip
+        val homeRes = postInnertube(
+            endpoint = "browse",
+            bodyModifier = { addProperty("browseId", "FEwhat_to_watch") },
+            config = config
+        )
+        val musicChipToken = homeRes.getOrNull()?.let { extractMusicChipContinuationToken(it) }
+        if (!musicChipToken.isNullOrBlank()) {
+            val chipRes = postInnertube(
+                endpoint = "browse",
+                bodyModifier = { addProperty("continuation", musicChipToken) },
+                config = config
+            )
+            chipRes.getOrNull()?.let { chipJson ->
+                val page = parseVideoFeedJson(
+                    jsonRoot = chipJson,
+                    apiKey = config.apiKey,
+                    clientVersion = config.clientVersion,
+                    isPersonalized = true,
+                    isMusicOnly = true,
+                    feedSource = "youtube_music_chip"
+                )
+                if (page.songs.isNotEmpty()) {
+                    return@withContext Result.success(page)
+                }
+            }
+        }
+
+        Result.failure(Exception("Rekomendasi musik pribadi tidak tersedia saat ini."))
+    }
+
     suspend fun fetchHomeRecommendations(): Result<YouTubeFeedPage> = withContext(Dispatchers.IO) {
         if (!authManager.isLoggedIn()) {
             return@withContext Result.failure(Exception("Belum masuk ke akun YouTube."))
@@ -888,7 +1248,9 @@ class YouTubeAccountService(
                 jsonRoot = json,
                 apiKey = config.apiKey,
                 clientVersion = config.clientVersion,
-                isPersonalized = true
+                isPersonalized = true,
+                isMusicOnly = false,
+                feedSource = "youtube_home"
             )
             if (page.songs.isEmpty()) {
                 throw Exception("Rekomendasi YouTube sedang kosong.")
@@ -900,7 +1262,8 @@ class YouTubeAccountService(
     suspend fun fetchHomeRecommendationsNextPage(
         continuationToken: String,
         apiKey: String,
-        clientVersion: String
+        clientVersion: String,
+        feedSource: String = "youtube_home"
     ): Result<YouTubeFeedPage> = withContext(Dispatchers.IO) {
         if (!authManager.isLoggedIn() || continuationToken.isBlank()) {
             return@withContext Result.failure(Exception("Token halaman berikutnya tidak tersedia."))
@@ -912,6 +1275,21 @@ class YouTubeAccountService(
             authUser = authManager.getCachedAuthUser(),
             delegatedSessionId = authManager.getCachedDelegatedSessionId()
         )
+        if (feedSource == "youtube_music") {
+            return@withContext postYouTubeMusicInnertube(
+                endpoint = "browse",
+                bodyModifier = {},
+                config = config,
+                queryContinuation = continuationToken
+            ).map { json ->
+                parseMusicHomeJson(
+                    jsonRoot = json,
+                    apiKey = config.apiKey,
+                    clientVersion = "1.20241201.01.00"
+                )
+            }
+        }
+        val isMusicChip = feedSource == "youtube_music_chip"
         postInnertube(
             endpoint = "browse",
             bodyModifier = { addProperty("continuation", continuationToken) },
@@ -921,7 +1299,9 @@ class YouTubeAccountService(
                 jsonRoot = json,
                 apiKey = config.apiKey,
                 clientVersion = config.clientVersion,
-                isPersonalized = true
+                isPersonalized = true,
+                isMusicOnly = isMusicChip,
+                feedSource = feedSource
             )
         }
     }

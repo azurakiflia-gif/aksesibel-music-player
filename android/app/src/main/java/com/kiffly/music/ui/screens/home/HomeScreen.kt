@@ -88,6 +88,7 @@ fun HomeScreen(
 ) {
     val recommendations by viewModel.recommendations.collectAsState()
     val isPersonalizedRecs by viewModel.isPersonalizedRecommendations.collectAsState()
+    val isMusicOnlyFeed by viewModel.isMusicOnlyFeed.collectAsState()
     val youtubeAuthState by viewModel.youtubeAuthState.collectAsState()
     val isLoadingRecs by viewModel.isLoadingRecommendations.collectAsState()
     val isLoadingMoreRecs by viewModel.isLoadingMoreRecommendations.collectAsState()
@@ -525,10 +526,11 @@ fun HomeScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (isPersonalizedRecs && youtubeAuthState.isLoggedIn) {
-                                "Rekomendasi YouTube"
-                            } else {
-                                "Rekomendasi Video"
+                            text = when {
+                                isPersonalizedRecs && youtubeAuthState.isLoggedIn && isMusicOnlyFeed -> "Rekomendasi Musik"
+                                isPersonalizedRecs && youtubeAuthState.isLoggedIn -> "Rekomendasi YouTube"
+                                isMusicOnlyFeed -> "Rekomendasi Musik"
+                                else -> "Rekomendasi Video"
                             },
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
@@ -536,8 +538,9 @@ fun HomeScreen(
                             modifier = Modifier.talkBackHeading(screenReaderEnabled)
                         )
                         if (isPersonalizedRecs && youtubeAuthState.isLoggedIn) {
+                            val modeLabel = if (isMusicOnlyFeed) "Musik saja" else "Semua tontonan"
                             Text(
-                                text = "Untuk Anda • ${youtubeAuthState.accountName.ifBlank { "Akun YouTube" }}",
+                                text = "$modeLabel • ${youtubeAuthState.accountName.ifBlank { "Akun YouTube" }}",
                                 fontSize = 11.sp,
                                 color = SuccessGreen,
                                 fontWeight = FontWeight.Medium

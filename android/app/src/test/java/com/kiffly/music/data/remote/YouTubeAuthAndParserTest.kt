@@ -327,4 +327,117 @@ class YouTubeAuthAndParserTest {
         assertEquals("vid11111111", detail.items[0].song.id)
         assertEquals("03:35", detail.items[0].song.duration)
     }
+
+    @Test
+    fun extractMusicChipContinuationToken_findsIndonesianAndEnglishMusicChips() {
+        val rawId = """
+            {
+              "header": {
+                "feedFilterChipBarRenderer": {
+                  "contents": [
+                    { "chipCloudChipRenderer": { "text": { "runs": [{ "text": "Semua" }] } } },
+                    {
+                      "chipCloudChipRenderer": {
+                        "text": { "runs": [{ "text": "Musik" }] },
+                        "navigationEndpoint": {
+                          "continuationCommand": { "token": "chip_music_token_id" }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
+        @Suppress("DEPRECATION")
+        val jsonId = JsonParser().parse(rawId).asJsonObject
+        assertEquals("chip_music_token_id", YouTubeAccountService.extractMusicChipContinuationToken(jsonId))
+
+        val rawEn = rawId.replace("\"Musik\"", "\"Music\"").replace("chip_music_token_id", "chip_music_token_en")
+        @Suppress("DEPRECATION")
+        val jsonEn = JsonParser().parse(rawEn).asJsonObject
+        assertEquals("chip_music_token_en", YouTubeAccountService.extractMusicChipContinuationToken(jsonEn))
+    }
+
+    @Test
+    fun parseMusicHomeJson_parsesResponsiveAndTwoRowWatchItemsAndSkipsNonWatchItems() {
+        val raw = """
+            {
+              "contents": {
+                "sectionListRenderer": {
+                  "contents": [
+                    {
+                      "musicResponsiveListItemRenderer": {
+                        "playlistItemData": { "videoId": "songAAA1111" },
+                        "flexColumns": [
+                          {
+                            "musicResponsiveListItemFlexColumnRenderer": {
+                              "text": { "runs": [{ "text": "Lagu Pop Terbaik" }] }
+                            }
+                          },
+                          {
+                            "musicResponsiveListItemFlexColumnRenderer": {
+                              "text": {
+                                "runs": [
+                                  { "text": "Lagu" },
+                                  { "text": " • " },
+                                  { "text": "Penyanyi Hebat" },
+                                  { "text": " • " },
+                                  { "text": "3:42" }
+                                ]
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "musicTwoRowItemRenderer": {
+                        "title": { "runs": [{ "text": "Album Tanpa VideoId" }] },
+                        "navigationEndpoint": {
+                          "browseEndpoint": { "browseId": "MPREb_123" }
+                        }
+                      }
+                    },
+                    {
+                      "musicTwoRowItemRenderer": {
+                        "title": { "runs": [{ "text": "Video Musik Keren" }] },
+                        "subtitle": { "runs": [{ "text": "Band Nusantara" }, { "text": " • " }, { "text": "1,2 jt ditonton" }] },
+                        "navigationEndpoint": {
+                          "watchEndpoint": { "videoId": "songBBB2222" }
+                        },
+                        "thumbnailRenderer": {
+                          "musicThumbnailRenderer": {
+                            "thumbnail": {
+                              "thumbnails": [{ "url": "https://example.com/thumb.jpg", "width": 544 }]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ],
+                  "continuations": [
+                    { "nextContinuationData": { "continuation": "ytmusic_cont_token" } }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
+        @Suppress("DEPRECATION")
+        val json = JsonParser().parse(raw).asJsonObject
+        val page = YouTubeAccountService.parseMusicHomeJson(json, apiKey = "KEY_M")
+        assertTrue(page.isPersonalized)
+        assertTrue(page.isMusicOnly)
+        assertEquals("youtube_music", page.feedSource)
+        assertEquals("ytmusic_cont_token", page.nextContinuationToken)
+        assertEquals(2, page.songs.size)
+        assertEquals("songAAA1111", page.songs[0].id)
+        assertEquals("Lagu Pop Terbaik", page.songs[0].title)
+        assertEquals("Penyanyi Hebat", page.songs[0].artist)
+        assertEquals("3:42", page.songs[0].duration)
+        assertEquals("songBBB2222", page.songs[1].id)
+        assertEquals("Video Musik Keren", page.songs[1].title)
+        assertEquals("Band Nusantara", page.songs[1].artist)
+        assertEquals("https://example.com/thumb.jpg", page.songs[1].thumbnailUrl)
+    }
 }

@@ -362,6 +362,21 @@ class SettingsViewModel(
     val youtubeAuthState: StateFlow<YouTubeAuthState> =
         youtubeAuthManager?.authState ?: fallbackAuthState.asStateFlow()
 
+    private val fallbackMusicOnly = MutableStateFlow(
+        prefs.getBoolean(YouTubeAuthManager.PREF_MUSIC_ONLY_RECS, true)
+    )
+    val musicOnlyRecommendations: StateFlow<Boolean> =
+        youtubeAuthManager?.musicOnlyRecommendations ?: fallbackMusicOnly.asStateFlow()
+
+    fun setMusicOnlyRecommendations(enabled: Boolean) {
+        if (youtubeAuthManager != null) {
+            youtubeAuthManager.setMusicOnlyRecommendations(enabled)
+        } else {
+            fallbackMusicOnly.value = enabled
+            prefs.edit().putBoolean(YouTubeAuthManager.PREF_MUSIC_ONLY_RECS, enabled).apply()
+        }
+    }
+
     private val _isSyncingYouTube = MutableStateFlow(false)
     val isSyncingYouTube: StateFlow<Boolean> = _isSyncingYouTube.asStateFlow()
 

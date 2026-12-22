@@ -73,6 +73,9 @@ class MusicViewModel(
     private val _isPersonalizedRecommendations = MutableStateFlow(false)
     val isPersonalizedRecommendations: StateFlow<Boolean> = _isPersonalizedRecommendations.asStateFlow()
 
+    private val _isMusicOnlyFeed = MutableStateFlow(true)
+    val isMusicOnlyFeed: StateFlow<Boolean> = _isMusicOnlyFeed.asStateFlow()
+
     private val _isLoadingRecommendations = MutableStateFlow(false)
     val isLoadingRecommendations: StateFlow<Boolean> = _isLoadingRecommendations.asStateFlow()
 
@@ -82,6 +85,7 @@ class MusicViewModel(
     private var recsContinuationToken: String? = null
     private var recsApiKey: String? = null
     private var recsClientVersion: String = "2.20241201.00.00"
+    private var recsFeedSource: String = "seed"
 
     // Playlist Tab State (0 = Lokal, 1 = YouTube)
     private val _playlistSelectedTab = MutableStateFlow(0)
@@ -447,6 +451,17 @@ class MusicViewModel(
             }
         }
 
+        // React to YouTube "Rekomendasi Musik Saja" toggle changes immediately
+        musicRepository.musicOnlyRecommendations?.let { prefFlow ->
+            viewModelScope.launch {
+                prefFlow.drop(1).collect {
+                    if (youtubeAuthState.value.isLoggedIn) {
+                        loadRecommendations(forceNextSeed = false)
+                    }
+                }
+            }
+        }
+
         // Automatic periodic recommendation refresh (every 8 minutes)
         viewModelScope.launch {
             while (isActive) {
@@ -527,9 +542,11 @@ class MusicViewModel(
             result.onSuccess { page ->
                 _recommendations.value = page.songs
                 _isPersonalizedRecommendations.value = page.isPersonalized
+                _isMusicOnlyFeed.value = page.isMusicOnly
                 recsContinuationToken = page.nextContinuationToken
                 recsApiKey = page.apiKey
                 recsClientVersion = page.clientVersion
+                recsFeedSource = page.feedSource
                 _isLoadingRecommendations.value = false
             }.onFailure {
                 _isLoadingRecommendations.value = false
@@ -544,9 +561,11 @@ class MusicViewModel(
             result.onSuccess { page ->
                 _recommendations.value = page.songs
                 _isPersonalizedRecommendations.value = page.isPersonalized
+                _isMusicOnlyFeed.value = page.isMusicOnly
                 recsContinuationToken = page.nextContinuationToken
                 recsApiKey = page.apiKey
                 recsClientVersion = page.clientVersion
+                recsFeedSource = page.feedSource
                 _isLoadingRecommendations.value = false
             }.onFailure {
                 _isLoadingRecommendations.value = false
@@ -561,13 +580,19 @@ class MusicViewModel(
             val token = recsContinuationToken
             val key = recsApiKey
             val result = if (_isPersonalizedRecommendations.value && !token.isNullOrBlank() && !key.isNullOrBlank()) {
-                musicRepository.getPersonalizedRecommendationsNextPage(token, key, recsClientVersion)
+                musicRepository.getPersonalizedRecommendationsNextPage(
+                    continuationToken = token,
+                    apiKey = key,
+                    clientVersion = recsClientVersion,
+                    feedSource = recsFeedSource
+                )
             } else {
                 musicRepository.getRecommendationsPage(forceNextSeed = true)
             }
             result.onSuccess { page ->
                 recsContinuationToken = if (page.nextContinuationToken == token) null else page.nextContinuationToken
                 if (!page.apiKey.isNullOrBlank()) recsApiKey = page.apiKey
+                recsFeedSource = page.feedSource
                 val newList = page.songs
                 val currentList = _recommendations.value
                 val existingIds = currentList.mapTo(HashSet()) { it.id }

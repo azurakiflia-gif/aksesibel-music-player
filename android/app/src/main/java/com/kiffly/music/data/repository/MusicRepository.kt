@@ -35,7 +35,13 @@ class MusicRepository(
     val youtubeAuthState: StateFlow<YouTubeAuthState>?
         get() = youtubeAuthManager?.authState
 
+    val musicOnlyRecommendations: StateFlow<Boolean>?
+        get() = youtubeAuthManager?.musicOnlyRecommendations
+
     fun isYouTubeLoggedIn(): Boolean = youtubeAuthManager?.isLoggedIn() == true
+
+    fun isMusicOnlyRecommendationsEnabled(): Boolean =
+        youtubeAuthManager?.isMusicOnlyRecommendationsEnabled() ?: true
 
     // Direct High-Speed YouTube Search (Instant loading, pure YouTube native)
     suspend fun search(query: String): Result<List<Song>> {
@@ -78,11 +84,18 @@ class MusicRepository(
     )
     private var seedIndex = 0
 
-    // Personalized YouTube Home recommendations when logged in; instant seed fallback otherwise
-    suspend fun getRecommendationsPage(forceNextSeed: Boolean = false): Result<YouTubeFeedPage> {
+    // Personalized YouTube recommendations when logged in; instant music seed fallback otherwise
+    suspend fun getRecommendationsPage(
+        forceNextSeed: Boolean = false,
+        musicOnly: Boolean = isMusicOnlyRecommendationsEnabled()
+    ): Result<YouTubeFeedPage> {
         val ytService = youtubeAccountService
         if (isYouTubeLoggedIn() && ytService != null) {
-            val personalized = ytService.fetchHomeRecommendations()
+            val personalized = if (musicOnly) {
+                ytService.fetchMusicRecommendations()
+            } else {
+                ytService.fetchHomeRecommendations()
+            }
             val page = personalized.getOrNull()
             if (page != null && page.songs.isNotEmpty()) {
                 return Result.success(page)
@@ -96,12 +109,26 @@ class MusicRepository(
 
         val directRecs = DirectYouTubeSearcher.search(currentSeed)
         if (directRecs.isNotEmpty()) {
-            return Result.success(YouTubeFeedPage(songs = directRecs, isPersonalized = false))
+            return Result.success(
+                YouTubeFeedPage(
+                    songs = directRecs,
+                    isPersonalized = false,
+                    isMusicOnly = true,
+                    feedSource = "seed"
+                )
+            )
         }
 
         val fallback = DirectYouTubeSearcher.search("lagu indonesia terpopuler hits terbaru")
         if (fallback.isNotEmpty()) {
-            return Result.success(YouTubeFeedPage(songs = fallback, isPersonalized = false))
+            return Result.success(
+                YouTubeFeedPage(
+                    songs = fallback,
+                    isPersonalized = false,
+                    isMusicOnly = true,
+                    feedSource = "seed"
+                )
+            )
         }
 
         return Result.failure(Exception("Gagal memuat rekomendasi musik"))
@@ -110,11 +137,17 @@ class MusicRepository(
     suspend fun getPersonalizedRecommendationsNextPage(
         continuationToken: String,
         apiKey: String,
-        clientVersion: String
+        clientVersion: String,
+        feedSource: String = "youtube_home"
     ): Result<YouTubeFeedPage> {
         val ytService = youtubeAccountService
             ?: return Result.failure(Exception("Layanan akun YouTube belum siap."))
-        return ytService.fetchHomeRecommendationsNextPage(continuationToken, apiKey, clientVersion)
+        return ytService.fetchHomeRecommendationsNextPage(
+            continuationToken = continuationToken,
+            apiKey = apiKey,
+            clientVersion = clientVersion,
+            feedSource = feedSource
+        )
     }
 
     suspend fun getRecommendations(forceNextSeed: Boolean = false): Result<List<Song>> {
