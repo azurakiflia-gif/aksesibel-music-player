@@ -387,12 +387,12 @@ fun HomeScreen(
                     }
                 }
 
-                itemsIndexed(searchResults) { index, song ->
+                itemsIndexed(searchResults) { _, song ->
                     SongItemRow(
                         song = song,
                         isCurrentPlaying = currentSong?.id == song.id,
                         onClick = {
-                            viewModel.playQueue(searchResults, index)
+                            viewModel.playSongWithRecommendations(song)
                             if (!song.isDownloaded) {
                                 onNavigate(Screen.NowPlaying.route)
                             }

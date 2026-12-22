@@ -473,7 +473,7 @@ class MusicViewModel(
 
     private fun autoReplenishQueue() {
         viewModelScope.launch {
-            val recs = musicRepository.getRecommendations().getOrNull() ?: _recommendations.value
+            val recs = musicRepository.getRecommendations(forceNextSeed = true).getOrNull() ?: _recommendations.value
             if (!recs.isNullOrEmpty()) {
                 val currentQueueList = queueManager.queue.value
                 val newSongs = recs.filter { rec -> currentQueueList.none { it.id == rec.id } }
@@ -958,6 +958,59 @@ class MusicViewModel(
                 _hasMoreChannelSongs.value = !currentToken.isNullOrBlank()
             } finally {
                 _isLoadingMoreChannel.value = false
+            }
+        }
+    }
+
+    companion object {
+        internal fun buildRecommendationQueue(
+            selectedSong: Song,
+            recommendations: List<Song>,
+            limit: Int = 30
+        ): List<Song> {
+            val seen = HashSet<String>()
+            seen.add(selectedSong.id)
+            val result = ArrayList<Song>(minOf(recommendations.size, limit) + 1)
+            result.add(selectedSong)
+            for (rec in recommendations) {
+                if (result.size >= limit + 1) break
+                if (seen.add(rec.id)) {
+                    result.add(rec)
+                }
+            }
+            return result
+        }
+    }
+
+    /**
+     * Plays a single selected song (e.g. from search results) and replaces the upcoming queue
+     * with Home / YouTube Music recommendations (following the "Rekomendasi Musik Saja" toggle
+     * and signed-in YouTube account) instead of continuing through search results.
+     */
+    fun playSongWithRecommendations(song: Song) {
+        val currentRecs = _recommendations.value
+        val initialQueue = buildRecommendationQueue(song, currentRecs)
+        playbackManager.playQueue(initialQueue, 0)
+
+        if (currentRecs.isEmpty()) {
+            viewModelScope.launch {
+                val page = musicRepository.getRecommendationsPage(forceNextSeed = false).getOrNull()
+                if (page != null && page.songs.isNotEmpty()) {
+                    _recommendations.value = page.songs
+                    _isPersonalizedRecommendations.value = page.isPersonalized
+                    _isMusicOnlyFeed.value = page.isMusicOnly
+                    recsContinuationToken = page.nextContinuationToken
+                    recsApiKey = page.apiKey
+                    recsClientVersion = page.clientVersion
+                    recsFeedSource = page.feedSource
+
+                    if (queueManager.currentSong.value?.id == song.id) {
+                        val existingIds = queueManager.queue.value.mapTo(HashSet()) { it.id }
+                        page.songs.filter { it.id !in existingIds }
+                            .take(30)
+                            .forEach { queueManager.addToQueue(it) }
+                    }
+                }
             }
         }
     }

@@ -324,12 +324,7 @@ fun SearchScreen(
                         song = song,
                         isCurrentPlaying = currentSong?.id == song.id,
                         onClick = {
-                            val idx = results.indexOfFirst { it.id == song.id }
-                            if (idx >= 0) {
-                                viewModel.playQueue(results, idx)
-                            } else {
-                                viewModel.playSong(song)
-                            }
+                            viewModel.playSongWithRecommendations(song)
                             if (!song.isDownloaded) {
                                 onNavigate(Screen.NowPlaying.route)
                             }
