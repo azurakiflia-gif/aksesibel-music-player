@@ -146,12 +146,17 @@ fun HomeScreen(
         }
     }
 
-    val greeting = when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
+    val baseGreeting = when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
         in 0..10 -> "Selamat Pagi"
         in 11..14 -> "Selamat Siang"
         in 15..18 -> "Selamat Sore"
         else -> "Selamat Malam"
     }
+    val greeting = formatGreetingWithName(
+        baseGreeting = baseGreeting,
+        isLoggedIn = youtubeAuthState.isLoggedIn,
+        accountName = youtubeAuthState.accountName
+    )
 
     LazyColumn(
         state = listState,
@@ -173,7 +178,8 @@ fun HomeScreen(
                         text = greeting,
                         fontSize = 13.sp,
                         color = CyanAccent,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
@@ -637,4 +643,23 @@ fun HomeScreen(
             }
         }
     }
+}
+
+internal fun formatGreetingWithName(
+    baseGreeting: String,
+    isLoggedIn: Boolean,
+    accountName: String
+): String {
+    if (!isLoggedIn) return baseGreeting
+    val cleaned = accountName.trim().removePrefix("@")
+    if (cleaned.isBlank() || cleaned.equals("Akun YouTube", ignoreCase = true)) {
+        return baseGreeting
+    }
+    val firstToken = cleaned.split(Regex("\\s+")).firstOrNull().orEmpty()
+        .trim { !it.isLetterOrDigit() }
+    if (firstToken.isBlank()) return baseGreeting
+    val displayName = firstToken.replaceFirstChar { ch ->
+        if (ch.isLowerCase()) ch.titlecase() else ch.toString()
+    }
+    return "$baseGreeting, $displayName"
 }
