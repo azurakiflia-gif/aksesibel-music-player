@@ -150,6 +150,7 @@ import com.kiffly.music.ui.util.talkBackHeading
 import com.kiffly.music.ui.util.talkBackRole
 import com.kiffly.music.ui.util.talkBackSemantics
 import com.kiffly.music.ui.viewmodel.MusicViewModel
+import kotlinx.coroutines.delay
 
 fun formatMs(ms: Long): String {
     if (ms <= 0) return "00:00"
@@ -959,6 +960,8 @@ fun NowPlayingScreen(
                 bands = eqBands,
                 boosterPercent = boosterPercent,
                 isVideoMode = isOnlineYouTube && !isAudioOnlyMode,
+                isPlaying = isPlaying,
+                readOutputMeterLevels = { viewModel.getLiveOutputMeterLevels() },
                 onSwitchToAudioMode = { viewModel.setAudioOnlyMode(true) },
                 onToggleEq = { viewModel.setEqEnabled(it) },
                 onSelectPreset = { viewModel.selectEqPreset(it) },
@@ -1665,6 +1668,8 @@ private fun EqualizerBottomSheetContent(
     bands: List<com.kiffly.music.player.EqBandState>,
     boosterPercent: Int,
     isVideoMode: Boolean,
+    isPlaying: Boolean,
+    readOutputMeterLevels: () -> Pair<Float, Float>,
     onSwitchToAudioMode: () -> Unit,
     onToggleEq: (Boolean) -> Unit,
     onSelectPreset: (String) -> Unit,
@@ -1811,6 +1816,15 @@ private fun EqualizerBottomSheetContent(
             EqGraphicCurveCanvas(
                 bands = bands,
                 isEqEnabled = isEqEnabled,
+                screenReaderEnabled = screenReaderEnabled,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            EqLiveLevelMeter(
+                isPlaying = isPlaying,
+                readOutputMeterLevels = readOutputMeterLevels,
                 screenReaderEnabled = screenReaderEnabled,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -2343,8 +2357,14 @@ private fun EqGraphicCurveCanvas(
                 Offset(cx, cy)
             }
 
-            // Faint vertical guides and translucent frequency bars from 0 dB baseline
-            val barWidth = (slotW * 0.34f).coerceIn(8.dp.toPx(), 18.dp.toPx())
+            // Faint vertical guides and segmented LED bar meters centered on 0 dB baseline
+            val barWidth = (slotW * 0.44f).coerceIn(14.dp.toPx(), 26.dp.toPx())
+            val segmentsPerHalf = 6
+            val segGap = 2.dp.toPx()
+            val halfH = (usableH * 0.5f - segGap).coerceAtLeast(1f)
+            val segH = ((halfH - segGap * (segmentsPerHalf - 1)) / segmentsPerHalf).coerceAtLeast(2.dp.toPx())
+            val unlitLedColor = Color(0xFF222233)
+
             points.forEachIndexed { idx, pt ->
                 drawLine(
                     color = gridColor.copy(alpha = 0.14f),
@@ -2353,22 +2373,49 @@ private fun EqGraphicCurveCanvas(
                     strokeWidth = 1.dp.toPx()
                 )
                 val levelDb = bands[idx].levelDb
-                val barTop = minOf(pt.y, midY)
-                val barHeight = abs(pt.y - midY).coerceAtLeast(2.dp.toPx())
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        colors = if (levelDb >= 0) {
-                            listOf(lineColor.copy(alpha = 0.42f), secondaryColor.copy(alpha = 0.12f))
-                        } else {
-                            listOf(secondaryColor.copy(alpha = 0.14f), lineColor.copy(alpha = 0.35f))
-                        },
-                        startY = barTop,
-                        endY = barTop + barHeight
-                    ),
-                    topLeft = Offset(pt.x - barWidth * 0.5f, barTop),
-                    size = Size(barWidth, barHeight),
-                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-                )
+                val litUp = if (levelDb > 0) ((levelDb / EQ_MAX_DB.toFloat()) * segmentsPerHalf).roundToInt().coerceIn(0, segmentsPerHalf) else 0
+                val litDown = if (levelDb < 0) ((abs(levelDb) / abs(EQ_MIN_DB).toFloat()) * segmentsPerHalf).roundToInt().coerceIn(0, segmentsPerHalf) else 0
+                val leftX = pt.x - barWidth * 0.5f
+
+                // Upper LED segments (+1..+12 dB)
+                for (s in 0 until segmentsPerHalf) {
+                    val segBottom = midY - segGap - s * (segH + segGap)
+                    val segTop = segBottom - segH
+                    val isLit = s < litUp
+                    val segColor = when {
+                        !isLit -> unlitLedColor
+                        !isEqEnabled -> TextMuted.copy(alpha = 0.55f)
+                        s >= 5 -> Color(0xFFFF5252) // Peak red
+                        s >= 4 -> Color(0xFFFFB74D) // High amber
+                        s >= 2 -> CyanAccent        // Mid boost cyan
+                        else -> SuccessGreen        // Low boost green
+                    }
+                    drawRoundRect(
+                        color = segColor,
+                        topLeft = Offset(leftX, segTop),
+                        size = Size(barWidth, segH),
+                        cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+                    )
+                }
+
+                // Lower LED segments (-1..-12 dB)
+                for (s in 0 until segmentsPerHalf) {
+                    val segTop = midY + segGap + s * (segH + segGap)
+                    val isLit = s < litDown
+                    val segColor = when {
+                        !isLit -> unlitLedColor
+                        !isEqEnabled -> TextMuted.copy(alpha = 0.55f)
+                        s >= 4 -> Color(0xFFE040FB) // Deep cut magenta
+                        s >= 2 -> PrimaryPurpleLight
+                        else -> PrimaryPurple
+                    }
+                    drawRoundRect(
+                        color = segColor,
+                        topLeft = Offset(leftX, segTop),
+                        size = Size(barWidth, segH),
+                        cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+                    )
+                }
             }
 
             // Smooth cubic Bezier response curve connecting all bands
@@ -2395,8 +2442,8 @@ private fun EqGraphicCurveCanvas(
                 path = fillPath,
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        lineColor.copy(alpha = if (isEqEnabled) 0.24f else 0.10f),
-                        secondaryColor.copy(alpha = 0.04f)
+                        lineColor.copy(alpha = if (isEqEnabled) 0.14f else 0.06f),
+                        secondaryColor.copy(alpha = 0.02f)
                     ),
                     startY = topY,
                     endY = botY
@@ -2407,7 +2454,7 @@ private fun EqGraphicCurveCanvas(
                 path = curvePath,
                 color = lineColor,
                 style = Stroke(
-                    width = 2.5.dp.toPx(),
+                    width = 2.dp.toPx(),
                     cap = StrokeCap.Round,
                     join = StrokeJoin.Round
                 )
@@ -2416,14 +2463,95 @@ private fun EqGraphicCurveCanvas(
             // Node dots at each frequency band
             points.forEach { pt ->
                 drawCircle(
-                    color = lineColor.copy(alpha = 0.28f),
-                    radius = 6.dp.toPx(),
+                    color = lineColor.copy(alpha = 0.30f),
+                    radius = 5.5.dp.toPx(),
                     center = pt
                 )
                 drawCircle(
                     color = if (isEqEnabled) Color.White else TextSecondary,
-                    radius = 3.2.dp.toPx(),
+                    radius = 2.8.dp.toPx(),
                     center = pt
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EqLiveLevelMeter(
+    isPlaying: Boolean,
+    readOutputMeterLevels: () -> Pair<Float, Float>,
+    screenReaderEnabled: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val currentReader by rememberUpdatedState(readOutputMeterLevels)
+    var level by remember { mutableFloatStateOf(0f) }
+    var peak by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(isPlaying) {
+        if (!isPlaying) {
+            while (level > 0.005f || peak > 0.005f) {
+                level = (level * 0.72f).let { if (it < 0.005f) 0f else it }
+                peak = (peak * 0.80f).let { if (it < 0.005f) 0f else it }
+                delay(55L)
+            }
+            return@LaunchedEffect
+        }
+        while (true) {
+            val (nextLevel, nextPeak) = currentReader()
+            level = nextLevel.coerceIn(0f, 1f)
+            peak = nextPeak.coerceIn(0f, 1f)
+            delay(60L)
+        }
+    }
+
+    Row(
+        modifier = modifier
+            .height(24.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color(0xFF14141F))
+            .padding(horizontal = 8.dp)
+            .talkBackClearSemantics(screenReaderEnabled),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "OUT",
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Bold,
+            color = TextSecondary,
+            letterSpacing = 0.5.sp,
+            modifier = Modifier.width(26.dp)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Canvas(
+            modifier = Modifier
+                .weight(1f)
+                .height(10.dp)
+        ) {
+            val totalSegs = 24
+            val gap = 2.dp.toPx()
+            val segW = ((size.width - gap * (totalSegs - 1)) / totalSegs).coerceAtLeast(2.dp.toPx())
+            val litSegs = (level * totalSegs).roundToInt().coerceIn(0, totalSegs)
+            val peakIdx = if (peak > 0.02f) (peak * totalSegs).roundToInt().coerceIn(1, totalSegs) - 1 else -1
+            val unlitColor = Color(0xFF222233)
+
+            for (i in 0 until totalSegs) {
+                val x = i * (segW + gap)
+                val isLit = i < litSegs
+                val isPeakCap = i == peakIdx
+                val segColor = when {
+                    isPeakCap -> Color.White
+                    !isLit -> unlitColor
+                    i >= 20 -> Color(0xFFFF5252) // Clipping / hot zone
+                    i >= 16 -> Color(0xFFFFB74D) // High output amber
+                    i >= 10 -> CyanAccent        // Mid output cyan
+                    else -> SuccessGreen         // Normal output green
+                }
+                drawRoundRect(
+                    color = segColor,
+                    topLeft = Offset(x, 0f),
+                    size = Size(segW, size.height),
+                    cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
                 )
             }
         }
@@ -2501,7 +2629,6 @@ private fun VerticalEqSlider(
             val usableH = (size.height - padY * 2f).coerceAtLeast(1f)
             val topY = padY
             val midY = padY + usableH * 0.5f
-            val botY = padY + usableH
             val trackW = 5.dp.toPx()
 
             // Inactive background track

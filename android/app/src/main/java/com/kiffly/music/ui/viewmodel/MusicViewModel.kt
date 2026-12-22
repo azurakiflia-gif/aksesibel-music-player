@@ -1126,6 +1126,18 @@ class MusicViewModel(
         playbackManager.onAudioEffectsChanged()
     }
 
+    fun getLiveOutputMeterLevels(): Pair<Float, Float> {
+        val dsp = playbackManager.audioEffectsManager.dspProcessor
+        val lastNs = dsp.lastAudioMeterUpdateNs
+        if (lastNs == 0L) return 0f to 0f
+        val ageMs = (System.nanoTime() - lastNs) / 1_000_000L
+        return if (ageMs > 350L || !isPlaying.value) {
+            0f to 0f
+        } else {
+            dsp.currentOutputLevel to dsp.peakOutputLevel
+        }
+    }
+
     fun increaseBooster() {
         playbackManager.audioEffectsManager.increaseBooster()
         playbackManager.onAudioEffectsChanged()

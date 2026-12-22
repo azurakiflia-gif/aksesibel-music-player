@@ -52,6 +52,19 @@ class DspAudioProcessor : BaseAudioProcessor() {
     private var z1 = Array(5) { FloatArray(8) }
     private var z2 = Array(5) { FloatArray(8) }
 
+    // Lock-free real-time output level meter (0f..1f) read by the EQ bar meter UI
+    @Volatile
+    var currentOutputLevel: Float = 0f
+        private set
+
+    @Volatile
+    var peakOutputLevel: Float = 0f
+        private set
+
+    @Volatile
+    var lastAudioMeterUpdateNs: Long = 0L
+        private set
+
     fun updateSettings(eqEnabled: Boolean, bandsDb: List<Int>, boosterPercent: Int) {
         val gainsCopy = IntArray(5) { idx -> bandsDb.getOrElse(idx) { 0 }.coerceIn(-15, 15) }
         // Map 0%..200% perceptually: 0% -> 1.0x (0dB), 100% -> ~3.16x (+10dB), 200% -> ~6.31x (+16dB)
@@ -83,11 +96,40 @@ class DspAudioProcessor : BaseAudioProcessor() {
 
     override fun onFlush() {
         resetFilterStates()
+        resetMeter()
     }
 
     override fun onReset() {
         resetFilterStates()
+        resetMeter()
         appliedParams = null
+    }
+
+    private fun resetMeter() {
+        currentOutputLevel = 0f
+        peakOutputLevel = 0f
+        lastAudioMeterUpdateNs = 0L
+    }
+
+    private fun updateMeterFromRms(sumSquares: Double, sampleCount: Int, maxPeak: Float) {
+        if (sampleCount <= 0) return
+        val rms = sqrt(sumSquares / sampleCount).toFloat().coerceIn(0f, 1f)
+        // Slight perceptual lift so quiet music still shows readable LED bar movement
+        val displayLevel = sqrt(rms).coerceIn(0f, 1f)
+        val prevLevel = currentOutputLevel
+        currentOutputLevel = if (displayLevel > prevLevel) {
+            displayLevel * 0.65f + prevLevel * 0.35f
+        } else {
+            displayLevel * 0.25f + prevLevel * 0.75f
+        }
+        val peakDisplay = maxPeak.coerceIn(0f, 1f)
+        val prevPeak = peakOutputLevel
+        peakOutputLevel = if (peakDisplay >= prevPeak) {
+            peakDisplay
+        } else {
+            (prevPeak * 0.94f).coerceAtLeast(displayLevel)
+        }
+        lastAudioMeterUpdateNs = System.nanoTime()
     }
 
     private fun resetFilterStates() {
@@ -202,24 +244,64 @@ class DspAudioProcessor : BaseAudioProcessor() {
         val hasBoostActive = params.boosterGain > 1.001f
 
         val outBuffer = replaceOutputBuffer(remaining)
+        inputBuffer.order(ByteOrder.LITTLE_ENDIAN)
+        outBuffer.order(ByteOrder.LITTLE_ENDIAN)
+
         if (!hasEqActive && !hasBoostActive) {
+            // Measure strided RMS/peak without advancing inputBuffer position
+            val startPos = inputBuffer.position()
+            var sumSq = 0.0
+            var counted = 0
+            var maxPeak = 0f
+            when (inputAudioFormat.encoding) {
+                C.ENCODING_PCM_16BIT -> {
+                    val totalSamples = remaining / 2
+                    val stride = if (totalSamples > 128) 8 else 1
+                    var i = 0
+                    while (i < totalSamples) {
+                        val norm = inputBuffer.getShort(startPos + i * 2).toFloat() / 32768.0f
+                        val ax = abs(norm)
+                        if (ax > maxPeak) maxPeak = ax
+                        sumSq += norm * norm
+                        counted++
+                        i += stride
+                    }
+                }
+                C.ENCODING_PCM_FLOAT -> {
+                    val totalSamples = remaining / 4
+                    val stride = if (totalSamples > 128) 8 else 1
+                    var i = 0
+                    while (i < totalSamples) {
+                        val norm = inputBuffer.getFloat(startPos + i * 4)
+                        val ax = abs(norm)
+                        if (ax > maxPeak) maxPeak = ax
+                        sumSq += norm * norm
+                        counted++
+                        i += stride
+                    }
+                }
+            }
+            updateMeterFromRms(sumSq, counted, maxPeak)
             outBuffer.put(inputBuffer)
             outBuffer.flip()
             return
         }
 
-        inputBuffer.order(ByteOrder.LITTLE_ENDIAN)
-        outBuffer.order(ByteOrder.LITTLE_ENDIAN)
-
         val chCount = configuredChannels
+        var sumSq = 0.0
+        var maxPeak = 0f
+        var sampleCount = 0
         when (inputAudioFormat.encoding) {
             C.ENCODING_PCM_16BIT -> {
                 var ch = 0
-                val sampleCount = remaining / 2
+                sampleCount = remaining / 2
                 for (i in 0 until sampleCount) {
                     val raw = inputBuffer.short
                     val norm = raw.toFloat() / 32768.0f
                     val processed = processSample(norm, ch, hasEqActive, params.boosterGain)
+                    val ax = abs(processed)
+                    if (ax > maxPeak) maxPeak = ax
+                    sumSq += processed * processed
                     val scaled = (processed * 32767.0f).toInt().coerceIn(-32768, 32767).toShort()
                     outBuffer.putShort(scaled)
                     ch = (ch + 1) % chCount
@@ -227,15 +309,19 @@ class DspAudioProcessor : BaseAudioProcessor() {
             }
             C.ENCODING_PCM_FLOAT -> {
                 var ch = 0
-                val sampleCount = remaining / 4
+                sampleCount = remaining / 4
                 for (i in 0 until sampleCount) {
                     val norm = inputBuffer.float
                     val processed = processSample(norm, ch, hasEqActive, params.boosterGain)
+                    val ax = abs(processed)
+                    if (ax > maxPeak) maxPeak = ax
+                    sumSq += processed * processed
                     outBuffer.putFloat(processed)
                     ch = (ch + 1) % chCount
                 }
             }
         }
+        updateMeterFromRms(sumSq, sampleCount, maxPeak)
         outBuffer.flip()
     }
 }
