@@ -63,7 +63,9 @@ class MainActivity : ComponentActivity() {
         val settingsViewModel: SettingsViewModel by viewModels {
             SettingsViewModelFactory(
                 this,
-                app.apiClient
+                app.apiClient,
+                app.youtubeAuthManager,
+                app.youtubeAccountService
             )
         }
 

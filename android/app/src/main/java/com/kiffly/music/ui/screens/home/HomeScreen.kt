@@ -28,11 +28,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,6 +70,7 @@ import com.kiffly.music.ui.theme.CyanAccent
 import com.kiffly.music.ui.theme.DarkBackground
 import com.kiffly.music.ui.theme.DarkSurfaceElevated
 import com.kiffly.music.ui.theme.PrimaryPurple
+import com.kiffly.music.ui.theme.SuccessGreen
 import com.kiffly.music.ui.theme.TextMuted
 import com.kiffly.music.ui.theme.TextPrimary
 import com.kiffly.music.ui.theme.TextSecondary
@@ -81,6 +87,8 @@ fun HomeScreen(
     onNavigate: (String) -> Unit
 ) {
     val recommendations by viewModel.recommendations.collectAsState()
+    val isPersonalizedRecs by viewModel.isPersonalizedRecommendations.collectAsState()
+    val youtubeAuthState by viewModel.youtubeAuthState.collectAsState()
     val isLoadingRecs by viewModel.isLoadingRecommendations.collectAsState()
     val isLoadingMoreRecs by viewModel.isLoadingMoreRecommendations.collectAsState()
     val history by viewModel.history.collectAsState()
@@ -457,6 +465,57 @@ fun HomeScreen(
                 }
             }
 
+            // Compact YouTube Login Banner when signed out
+            if (!youtubeAuthState.isLoggedIn) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = DarkSurfaceElevated),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AccountCircle,
+                                contentDescription = null,
+                                tint = CyanAccent,
+                                modifier = Modifier.size(30.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Masuk Akun YouTube",
+                                    color = TextPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Dapatkan rekomendasi pribadi & kelola playlist YouTube",
+                                    color = TextSecondary,
+                                    fontSize = 11.sp,
+                                    lineHeight = 14.sp
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Button(
+                                onClick = { onNavigate(Screen.YouTubeLogin.route) },
+                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryPurple),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text("Masuk", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
             // Recommendations Section with automatic refresh on scroll-to-bottom
             item {
                 Row(
@@ -464,13 +523,27 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "Rekomendasi Video",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimary,
-                        modifier = Modifier.talkBackHeading(screenReaderEnabled)
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isPersonalizedRecs && youtubeAuthState.isLoggedIn) {
+                                "Rekomendasi YouTube"
+                            } else {
+                                "Rekomendasi Video"
+                            },
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                            modifier = Modifier.talkBackHeading(screenReaderEnabled)
+                        )
+                        if (isPersonalizedRecs && youtubeAuthState.isLoggedIn) {
+                            Text(
+                                text = "Untuk Anda • ${youtubeAuthState.accountName.ifBlank { "Akun YouTube" }}",
+                                fontSize = 11.sp,
+                                color = SuccessGreen,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(

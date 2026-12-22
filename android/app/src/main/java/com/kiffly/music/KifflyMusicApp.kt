@@ -3,6 +3,8 @@ package com.kiffly.music
 import android.app.Application
 import com.kiffly.music.data.local.KifflyDatabase
 import com.kiffly.music.data.remote.ApiClient
+import com.kiffly.music.data.remote.YouTubeAccountService
+import com.kiffly.music.data.remote.YouTubeAuthManager
 import com.kiffly.music.data.repository.DownloadRepository
 import com.kiffly.music.data.repository.MusicRepository
 import com.kiffly.music.player.PlaybackManager
@@ -22,6 +24,12 @@ class KifflyMusicApp : Application() {
     lateinit var apiClient: ApiClient
         private set
 
+    lateinit var youtubeAuthManager: YouTubeAuthManager
+        private set
+
+    lateinit var youtubeAccountService: YouTubeAccountService
+        private set
+
     lateinit var musicRepository: MusicRepository
         private set
 
@@ -39,7 +47,9 @@ class KifflyMusicApp : Application() {
 
         database = KifflyDatabase.getInstance(this)
         apiClient = ApiClient(this)
-        musicRepository = MusicRepository(apiClient, database)
+        youtubeAuthManager = YouTubeAuthManager(this)
+        youtubeAccountService = YouTubeAccountService(youtubeAuthManager)
+        musicRepository = MusicRepository(apiClient, database, youtubeAuthManager, youtubeAccountService)
         downloadRepository = DownloadRepository(this, apiClient, database)
         queueManager = QueueManager()
         playbackManager = PlaybackManager(this, apiClient, queueManager)

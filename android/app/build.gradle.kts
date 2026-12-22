@@ -39,8 +39,8 @@ android {
         applicationId = "com.kiffly.music"
         minSdk = 26
         targetSdk = 34
-        versionCode = 12
-        versionName = "1.0.4"
+        versionCode = 13
+        versionName = "1.0.5"
 
         buildConfigField("String", "DEFAULT_MVSEP_TOKEN", "\"$defaultMvsepToken\"")
         resourceConfigurations += listOf("id", "in", "en")

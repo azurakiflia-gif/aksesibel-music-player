@@ -18,9 +18,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Login
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.CheckCircle
@@ -32,6 +37,7 @@ import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
@@ -40,6 +46,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -56,18 +63,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.kiffly.music.ui.theme.CyanAccent
 import com.kiffly.music.ui.theme.DarkBackground
 import com.kiffly.music.ui.theme.DarkSurfaceCard
 import com.kiffly.music.ui.theme.DarkSurfaceElevated
+import com.kiffly.music.ui.theme.ErrorRed
 import com.kiffly.music.ui.theme.PrimaryPurple
 import com.kiffly.music.ui.theme.PrimaryPurpleLight
 import com.kiffly.music.ui.theme.SuccessGreen
@@ -82,7 +93,9 @@ import com.kiffly.music.ui.viewmodel.SettingsViewModel
 
 @Composable
 fun SettingsScreen(
-    viewModel: SettingsViewModel
+    viewModel: SettingsViewModel,
+    onOpenYouTubeLogin: () -> Unit = {},
+    onOpenYouTubePlaylists: () -> Unit = {}
 ) {
     val audioQuality by viewModel.audioQuality.collectAsState()
     val backgroundPlayback by viewModel.backgroundPlayback.collectAsState()
@@ -94,7 +107,11 @@ fun SettingsScreen(
     val isClearingCache by viewModel.isClearingCache.collectAsState()
     val cacheStatusMessage by viewModel.cacheStatusMessage.collectAsState()
     val updateState by viewModel.updateState.collectAsState()
+    val youtubeAuthState by viewModel.youtubeAuthState.collectAsState()
+    val isSyncingYouTube by viewModel.isSyncingYouTube.collectAsState()
+    val youtubeStatusMessage by viewModel.youtubeStatusMessage.collectAsState()
     var showChangelogDialog by remember { mutableStateOf(false) }
+    var showLogoutDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val screenReaderEnabled = LocalScreenReaderEnabled.current
 
@@ -110,8 +127,56 @@ fun SettingsScreen(
         }
     }
 
+    LaunchedEffect(youtubeStatusMessage) {
+        val msg = youtubeStatusMessage
+        if (!msg.isNullOrBlank()) {
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            viewModel.clearYouTubeStatusMessage()
+        }
+    }
+
     var showQualityDialog by remember { mutableStateOf(false) }
     var showPathDialog by remember { mutableStateOf(false) }
+
+    // Dialog Konfirmasi Logout YouTube
+    if (showLogoutDialog) {
+        AlertDialog(
+            onDismissRequest = { showLogoutDialog = false },
+            containerColor = DarkSurfaceElevated,
+            title = {
+                Text(
+                    text = "Keluar dari Akun YouTube?",
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+            },
+            text = {
+                Text(
+                    text = "Setelah keluar, rekomendasi pribadi dan pengelolaan playlist YouTube tidak akan aktif sampai Anda masuk kembali.",
+                    color = TextSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showLogoutDialog = false
+                        viewModel.logoutYouTube()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ErrorRed)
+                ) {
+                    Text("Keluar", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLogoutDialog = false }) {
+                    Text("Batal", color = TextSecondary)
+                }
+            }
+        )
+    }
 
     // Dialog Pemilihan Kualitas Audio
     if (showQualityDialog) {
@@ -238,7 +303,209 @@ fun SettingsScreen(
             color = TextPrimary
         )
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(18.dp))
+
+        // 0. Menu Login & Akun YouTube
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = DarkSurfaceElevated)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (youtubeAuthState.isLoggedIn && youtubeAuthState.avatarUrl.isNotBlank()) {
+                        AsyncImage(
+                            model = youtubeAuthState.avatarUrl,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(DarkSurfaceCard)
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (youtubeAuthState.isLoggedIn) SuccessGreen.copy(alpha = 0.16f)
+                                    else PrimaryPurple.copy(alpha = 0.16f)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AccountCircle,
+                                contentDescription = null,
+                                tint = if (youtubeAuthState.isLoggedIn) SuccessGreen else CyanAccent,
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(14.dp))
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Akun YouTube",
+                            color = TextPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        if (youtubeAuthState.isLoggedIn) {
+                            Text(
+                                text = youtubeAuthState.accountName.ifBlank { "Akun YouTube Terhubung" },
+                                color = SuccessGreen,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val sub = youtubeAuthState.accountHandle
+                                .ifBlank { youtubeAuthState.accountEmail }
+                                .ifBlank { "Terhubung • Rekomendasi & playlist aktif" }
+                            Text(
+                                text = sub,
+                                color = TextSecondary,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else {
+                            Text(
+                                text = "Belum Masuk",
+                                color = CyanAccent,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                if (!youtubeAuthState.isLoggedIn) {
+                    Text(
+                        text = "Masuk dengan akun YouTube untuk mendapatkan rekomendasi tontonan pribadi dan mengelola playlist YouTube Anda langsung di aplikasi.",
+                        color = TextSecondary,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Button(
+                        onClick = onOpenYouTubeLogin,
+                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryPurple),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .talkBackSemantics(screenReaderEnabled) {
+                                contentDescription = "Masuk ke akun YouTube"
+                            }
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Login,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Masuk ke Akun YouTube",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "Rekomendasi pribadi YouTube di Beranda dan pengelolaan playlist YouTube sudah aktif.",
+                        color = TextSecondary,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Button(
+                        onClick = onOpenYouTubePlaylists,
+                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryPurple),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .talkBackSemantics(screenReaderEnabled) {
+                                contentDescription = "Kelola playlist YouTube"
+                            }
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Kelola Playlist YouTube",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { viewModel.syncYouTubeAccount() },
+                            enabled = !isSyncingYouTube,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = null,
+                                tint = CyanAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isSyncingYouTube) "Menyinkronkan..." else "Sinkronkan",
+                                color = TextPrimary,
+                                fontSize = 12.sp,
+                                maxLines = 1
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { showLogoutDialog = true },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Logout,
+                                contentDescription = null,
+                                tint = ErrorRed,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Keluar",
+                                color = ErrorRed,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
 
         // 1. Menu Kualitas Pemutaran Audio
         SettingsCard(

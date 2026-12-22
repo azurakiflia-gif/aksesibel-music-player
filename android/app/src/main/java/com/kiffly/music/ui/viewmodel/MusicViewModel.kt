@@ -11,6 +11,9 @@ import com.kiffly.music.data.local.dao.PlaylistWithCount
 import com.kiffly.music.data.local.entities.PlaylistEntity
 import com.kiffly.music.data.model.RepeatMode
 import com.kiffly.music.data.model.Song
+import com.kiffly.music.data.model.YouTubeAuthState
+import com.kiffly.music.data.model.YouTubePlaylist
+import com.kiffly.music.data.model.YouTubePlaylistSong
 import com.kiffly.music.data.remote.dto.StemResultDto
 import com.kiffly.music.data.remote.dto.VideoDataDto
 import com.kiffly.music.data.repository.DownloadRepository
@@ -30,6 +33,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -57,15 +61,82 @@ class MusicViewModel(
     private val _searchError = MutableStateFlow<String?>(null)
     val searchError: StateFlow<String?> = _searchError.asStateFlow()
 
+    // YouTube Account Auth State
+    private val fallbackAuthState = MutableStateFlow(YouTubeAuthState())
+    val youtubeAuthState: StateFlow<YouTubeAuthState> =
+        musicRepository.youtubeAuthState ?: fallbackAuthState.asStateFlow()
+
     // Recommendations
     private val _recommendations = MutableStateFlow<List<Song>>(emptyList())
     val recommendations: StateFlow<List<Song>> = _recommendations.asStateFlow()
+
+    private val _isPersonalizedRecommendations = MutableStateFlow(false)
+    val isPersonalizedRecommendations: StateFlow<Boolean> = _isPersonalizedRecommendations.asStateFlow()
 
     private val _isLoadingRecommendations = MutableStateFlow(false)
     val isLoadingRecommendations: StateFlow<Boolean> = _isLoadingRecommendations.asStateFlow()
 
     private val _isLoadingMoreRecommendations = MutableStateFlow(false)
     val isLoadingMoreRecommendations: StateFlow<Boolean> = _isLoadingMoreRecommendations.asStateFlow()
+
+    private var recsContinuationToken: String? = null
+    private var recsApiKey: String? = null
+    private var recsClientVersion: String = "2.20241201.00.00"
+
+    // Playlist Tab State (0 = Lokal, 1 = YouTube)
+    private val _playlistSelectedTab = MutableStateFlow(0)
+    val playlistSelectedTab: StateFlow<Int> = _playlistSelectedTab.asStateFlow()
+
+    fun setPlaylistSelectedTab(tabIndex: Int) {
+        _playlistSelectedTab.value = tabIndex.coerceIn(0, 1)
+    }
+
+    // YouTube Playlists State
+    private val _youtubePlaylists = MutableStateFlow<List<YouTubePlaylist>>(emptyList())
+    val youtubePlaylists: StateFlow<List<YouTubePlaylist>> = _youtubePlaylists.asStateFlow()
+
+    private val _isLoadingYouTubePlaylists = MutableStateFlow(false)
+    val isLoadingYouTubePlaylists: StateFlow<Boolean> = _isLoadingYouTubePlaylists.asStateFlow()
+
+    private val _youtubePlaylistsError = MutableStateFlow<String?>(null)
+    val youtubePlaylistsError: StateFlow<String?> = _youtubePlaylistsError.asStateFlow()
+
+    // YouTube Playlist Detail State
+    private val _ytDetailId = MutableStateFlow("")
+    val ytDetailId: StateFlow<String> = _ytDetailId.asStateFlow()
+
+    private val _ytDetailTitle = MutableStateFlow("")
+    val ytDetailTitle: StateFlow<String> = _ytDetailTitle.asStateFlow()
+
+    private val _ytDetailAuthor = MutableStateFlow("")
+    val ytDetailAuthor: StateFlow<String> = _ytDetailAuthor.asStateFlow()
+
+    private val _ytDetailPrivacy = MutableStateFlow("PRIVATE")
+    val ytDetailPrivacy: StateFlow<String> = _ytDetailPrivacy.asStateFlow()
+
+    private val _ytDetailEditable = MutableStateFlow(true)
+    val ytDetailEditable: StateFlow<Boolean> = _ytDetailEditable.asStateFlow()
+
+    private val _ytDetailItems = MutableStateFlow<List<YouTubePlaylistSong>>(emptyList())
+    val ytDetailItems: StateFlow<List<YouTubePlaylistSong>> = _ytDetailItems.asStateFlow()
+
+    private val _isLoadingYtDetail = MutableStateFlow(false)
+    val isLoadingYtDetail: StateFlow<Boolean> = _isLoadingYtDetail.asStateFlow()
+
+    private val _isLoadingMoreYtDetail = MutableStateFlow(false)
+    val isLoadingMoreYtDetail: StateFlow<Boolean> = _isLoadingMoreYtDetail.asStateFlow()
+
+    private val _hasMoreYtDetail = MutableStateFlow(false)
+    val hasMoreYtDetail: StateFlow<Boolean> = _hasMoreYtDetail.asStateFlow()
+
+    private val _ytDetailError = MutableStateFlow<String?>(null)
+    val ytDetailError: StateFlow<String?> = _ytDetailError.asStateFlow()
+
+    private var ytDetailContinuationToken: String? = null
+    private var ytDetailApiKey: String? = null
+    private var ytDetailClientVersion: String = "2.20241201.00.00"
+    private var ytDetailJob: Job? = null
+    private var ytDetailMoreJob: Job? = null
 
     // Channel View State
     private val _channelTitle = MutableStateFlow("")
@@ -349,8 +420,31 @@ class MusicViewModel(
 
     init {
         loadRecommendations()
+        if (youtubeAuthState.value.isLoggedIn) {
+            loadYouTubePlaylists()
+        }
         playbackManager.onQueueDepleted = {
             autoReplenishQueue()
+        }
+
+        // React to YouTube login / logout immediately
+        viewModelScope.launch {
+            var lastLoggedIn = youtubeAuthState.value.isLoggedIn
+            youtubeAuthState.drop(1).collect { state ->
+                if (state.isLoggedIn != lastLoggedIn) {
+                    lastLoggedIn = state.isLoggedIn
+                    loadRecommendations(forceNextSeed = false)
+                    if (state.isLoggedIn) {
+                        loadYouTubePlaylists(forceRefresh = true)
+                    } else {
+                        _youtubePlaylists.value = emptyList()
+                        _youtubePlaylistsError.value = null
+                        _ytDetailItems.value = emptyList()
+                        _ytDetailId.value = ""
+                        _isPersonalizedRecommendations.value = false
+                    }
+                }
+            }
         }
 
         // Automatic periodic recommendation refresh (every 8 minutes)
@@ -429,9 +523,13 @@ class MusicViewModel(
     fun loadRecommendations(forceNextSeed: Boolean = false) {
         viewModelScope.launch {
             _isLoadingRecommendations.value = true
-            val result = musicRepository.getRecommendations(forceNextSeed = forceNextSeed)
-            result.onSuccess {
-                _recommendations.value = it
+            val result = musicRepository.getRecommendationsPage(forceNextSeed = forceNextSeed)
+            result.onSuccess { page ->
+                _recommendations.value = page.songs
+                _isPersonalizedRecommendations.value = page.isPersonalized
+                recsContinuationToken = page.nextContinuationToken
+                recsApiKey = page.apiKey
+                recsClientVersion = page.clientVersion
                 _isLoadingRecommendations.value = false
             }.onFailure {
                 _isLoadingRecommendations.value = false
@@ -442,9 +540,13 @@ class MusicViewModel(
     fun refreshRecommendations(silent: Boolean = false) {
         viewModelScope.launch {
             if (!silent) _isLoadingRecommendations.value = true
-            val result = musicRepository.getRecommendations(forceNextSeed = true)
-            result.onSuccess {
-                _recommendations.value = it
+            val result = musicRepository.getRecommendationsPage(forceNextSeed = true)
+            result.onSuccess { page ->
+                _recommendations.value = page.songs
+                _isPersonalizedRecommendations.value = page.isPersonalized
+                recsContinuationToken = page.nextContinuationToken
+                recsApiKey = page.apiKey
+                recsClientVersion = page.clientVersion
                 _isLoadingRecommendations.value = false
             }.onFailure {
                 _isLoadingRecommendations.value = false
@@ -456,19 +558,270 @@ class MusicViewModel(
         if (_isLoadingMoreRecommendations.value || _isLoadingRecommendations.value) return
         viewModelScope.launch {
             _isLoadingMoreRecommendations.value = true
-            val result = musicRepository.getRecommendations(forceNextSeed = true)
-            result.onSuccess { newList ->
+            val token = recsContinuationToken
+            val key = recsApiKey
+            val result = if (_isPersonalizedRecommendations.value && !token.isNullOrBlank() && !key.isNullOrBlank()) {
+                musicRepository.getPersonalizedRecommendationsNextPage(token, key, recsClientVersion)
+            } else {
+                musicRepository.getRecommendationsPage(forceNextSeed = true)
+            }
+            result.onSuccess { page ->
+                recsContinuationToken = if (page.nextContinuationToken == token) null else page.nextContinuationToken
+                if (!page.apiKey.isNullOrBlank()) recsApiKey = page.apiKey
+                val newList = page.songs
                 val currentList = _recommendations.value
                 val existingIds = currentList.mapTo(HashSet()) { it.id }
                 val freshUnique = newList.filter { it.id !in existingIds }
                 _recommendations.value = if (freshUnique.isNotEmpty()) {
                     (currentList + freshUnique).takeLast(140)
-                } else {
-                    // All seeds wrapped; present freshly shuffled batch
+                } else if (!_isPersonalizedRecommendations.value) {
                     newList.shuffled()
+                } else {
+                    currentList
                 }
             }
             _isLoadingMoreRecommendations.value = false
+        }
+    }
+
+    // YouTube Playlist Actions
+    fun loadYouTubePlaylists(forceRefresh: Boolean = false) {
+        if (!youtubeAuthState.value.isLoggedIn) {
+            _youtubePlaylists.value = emptyList()
+            _youtubePlaylistsError.value = null
+            return
+        }
+        if (!forceRefresh && _youtubePlaylists.value.isNotEmpty()) return
+        if (_isLoadingYouTubePlaylists.value) return
+        _isLoadingYouTubePlaylists.value = true
+        _youtubePlaylistsError.value = null
+
+        viewModelScope.launch {
+            val result = musicRepository.getYouTubePlaylists()
+            result.onSuccess { list ->
+                _youtubePlaylists.value = list
+                _youtubePlaylistsError.value = null
+            }.onFailure { err ->
+                _youtubePlaylistsError.value = err.message ?: "Gagal memuat playlist YouTube."
+            }
+            _isLoadingYouTubePlaylists.value = false
+        }
+    }
+
+    fun openYouTubePlaylist(playlistId: String, playlistTitle: String) {
+        ytDetailJob?.cancel()
+        ytDetailMoreJob?.cancel()
+        ytDetailContinuationToken = null
+        ytDetailApiKey = null
+
+        val known = _youtubePlaylists.value.find { it.id == playlistId }
+        _ytDetailId.value = playlistId
+        _ytDetailTitle.value = known?.title ?: playlistTitle
+        _ytDetailAuthor.value = known?.author.orEmpty()
+        _ytDetailPrivacy.value = known?.privacyStatus ?: "PRIVATE"
+        _ytDetailEditable.value = known?.isEditable ?: !(playlistId == "WL" || playlistId == "LL")
+        _ytDetailItems.value = emptyList()
+        _ytDetailError.value = null
+        _hasMoreYtDetail.value = false
+        _isLoadingYtDetail.value = true
+        _isLoadingMoreYtDetail.value = false
+
+        ytDetailJob = viewModelScope.launch {
+            val res = musicRepository.getYouTubePlaylistDetail(playlistId, playlistTitle)
+            res.onSuccess { page ->
+                _ytDetailTitle.value = page.title.ifBlank { playlistTitle }
+                _ytDetailAuthor.value = page.author
+                _ytDetailPrivacy.value = page.privacyStatus
+                _ytDetailEditable.value = page.isEditable
+                _ytDetailItems.value = page.items
+                ytDetailContinuationToken = page.nextContinuationToken
+                ytDetailApiKey = page.apiKey
+                ytDetailClientVersion = page.clientVersion
+                _hasMoreYtDetail.value = !page.nextContinuationToken.isNullOrBlank() && !page.apiKey.isNullOrBlank()
+                _ytDetailError.value = null
+            }.onFailure { err ->
+                _ytDetailError.value = err.message ?: "Gagal memuat isi playlist YouTube."
+            }
+            _isLoadingYtDetail.value = false
+        }
+    }
+
+    fun refreshCurrentYouTubePlaylist() {
+        val id = _ytDetailId.value
+        if (id.isBlank()) return
+        openYouTubePlaylist(id, _ytDetailTitle.value)
+    }
+
+    fun loadMoreYouTubePlaylistItems() {
+        val token = ytDetailContinuationToken
+        val key = ytDetailApiKey
+        val id = _ytDetailId.value
+        if (id.isBlank() || _isLoadingYtDetail.value || _isLoadingMoreYtDetail.value ||
+            token.isNullOrBlank() || key.isNullOrBlank()
+        ) {
+            return
+        }
+        ytDetailMoreJob = viewModelScope.launch {
+            _isLoadingMoreYtDetail.value = true
+            val res = musicRepository.getYouTubePlaylistDetailNextPage(
+                playlistId = id,
+                continuationToken = token,
+                apiKey = key,
+                clientVersion = ytDetailClientVersion
+            )
+            res.onSuccess { page ->
+                val existingKeys = _ytDetailItems.value.mapTo(HashSet()) { it.setVideoId ?: it.song.id }
+                val fresh = page.items.filter { (it.setVideoId ?: it.song.id) !in existingKeys }
+                if (fresh.isNotEmpty()) {
+                    _ytDetailItems.value = _ytDetailItems.value + fresh
+                }
+                val nextToken = if (page.nextContinuationToken == token || page.items.isEmpty()) {
+                    null
+                } else {
+                    page.nextContinuationToken
+                }
+                ytDetailContinuationToken = nextToken
+                _hasMoreYtDetail.value = !nextToken.isNullOrBlank()
+            }
+            _isLoadingMoreYtDetail.value = false
+        }
+    }
+
+    fun createYouTubePlaylist(
+        title: String,
+        privacyStatus: String = "PRIVATE",
+        initialVideoId: String? = null,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val videoIds = if (!initialVideoId.isNullOrBlank() && !initialVideoId.startsWith("local_")) {
+                listOf(initialVideoId)
+            } else {
+                emptyList()
+            }
+            val res = musicRepository.createYouTubePlaylist(
+                title = title,
+                privacyStatus = privacyStatus,
+                videoIds = videoIds
+            )
+            res.onSuccess {
+                loadYouTubePlaylists(forceRefresh = true)
+                val msg = if (videoIds.isNotEmpty()) {
+                    "Playlist YouTube \"$title\" dibuat & lagu ditambahkan"
+                } else {
+                    "Playlist YouTube \"$title\" berhasil dibuat"
+                }
+                onResult(true, msg)
+            }.onFailure { err ->
+                onResult(false, err.message ?: "Gagal membuat playlist YouTube")
+            }
+        }
+    }
+
+    fun deleteYouTubePlaylist(
+        playlistId: String,
+        playlistTitle: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = musicRepository.deleteYouTubePlaylist(playlistId)
+            res.onSuccess {
+                _youtubePlaylists.value = _youtubePlaylists.value.filterNot { it.id == playlistId }
+                if (_ytDetailId.value == playlistId) {
+                    _ytDetailItems.value = emptyList()
+                    _ytDetailId.value = ""
+                }
+                onResult(true, "Playlist \"$playlistTitle\" dihapus dari YouTube")
+            }.onFailure { err ->
+                onResult(false, err.message ?: "Gagal menghapus playlist YouTube")
+            }
+        }
+    }
+
+    fun renameYouTubePlaylist(
+        playlistId: String,
+        newTitle: String,
+        privacyStatus: String? = null,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = musicRepository.renameYouTubePlaylist(playlistId, newTitle, privacyStatus)
+            res.onSuccess {
+                val updatedPrivacy = privacyStatus ?: _ytDetailPrivacy.value
+                _youtubePlaylists.value = _youtubePlaylists.value.map { pl ->
+                    if (pl.id == playlistId) {
+                        pl.copy(
+                            title = newTitle.trim(),
+                            privacyStatus = privacyStatus ?: pl.privacyStatus
+                        )
+                    } else pl
+                }
+                if (_ytDetailId.value == playlistId) {
+                    _ytDetailTitle.value = newTitle.trim()
+                    _ytDetailPrivacy.value = updatedPrivacy
+                }
+                onResult(true, "Playlist berhasil diperbarui")
+            }.onFailure { err ->
+                onResult(false, err.message ?: "Gagal memperbarui playlist YouTube")
+            }
+        }
+    }
+
+    fun addSongToYouTubePlaylist(
+        playlistId: String,
+        playlistTitle: String,
+        song: Song,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = musicRepository.addVideoToYouTubePlaylist(playlistId, song.id)
+            res.onSuccess {
+                onResult(true, "\"${song.title}\" ditambahkan ke playlist YouTube \"$playlistTitle\"")
+            }.onFailure { err ->
+                onResult(false, err.message ?: "Gagal menambahkan lagu ke playlist YouTube")
+            }
+        }
+    }
+
+    fun removeVideoFromYouTubePlaylist(
+        playlistId: String,
+        item: YouTubePlaylistSong,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = musicRepository.removeVideoFromYouTubePlaylist(
+                playlistId = playlistId,
+                videoId = item.song.id,
+                setVideoId = item.setVideoId
+            )
+            res.onSuccess {
+                _ytDetailItems.value = _ytDetailItems.value.filterNot {
+                    if (item.setVideoId != null) it.setVideoId == item.setVideoId
+                    else it.song.id == item.song.id
+                }
+                onResult(true, "\"${item.song.title}\" dihapus dari playlist YouTube")
+            }.onFailure { err ->
+                onResult(false, err.message ?: "Gagal menghapus video dari playlist YouTube")
+            }
+        }
+    }
+
+    fun importYouTubePlaylistToLocal(
+        title: String,
+        songs: List<Song>,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        if (songs.isEmpty()) {
+            onResult(false, "Playlist kosong, tidak ada lagu untuk disimpan.")
+            return
+        }
+        viewModelScope.launch {
+            try {
+                musicRepository.createPlaylistAndAddSongs(title.trim().ifBlank { "Playlist YouTube" }, songs)
+                onResult(true, "${songs.size} lagu disimpan ke playlist lokal \"$title\"")
+            } catch (e: Exception) {
+                onResult(false, e.message ?: "Gagal menyimpan ke playlist lokal")
+            }
         }
     }
 

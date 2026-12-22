@@ -7,21 +7,35 @@ import com.kiffly.music.data.local.entities.HistoryEntity
 import com.kiffly.music.data.local.entities.PlaylistEntity
 import com.kiffly.music.data.local.entities.PlaylistSongCrossRef
 import com.kiffly.music.data.model.Song
+import com.kiffly.music.data.model.YouTubeAuthState
+import com.kiffly.music.data.model.YouTubeFeedPage
+import com.kiffly.music.data.model.YouTubePlaylist
+import com.kiffly.music.data.model.YouTubePlaylistDetailPage
 import com.kiffly.music.data.remote.ApiClient
 import com.kiffly.music.data.remote.ChannelPageResult
 import com.kiffly.music.data.remote.DirectYouTubeSearcher
+import com.kiffly.music.data.remote.YouTubeAccountService
+import com.kiffly.music.data.remote.YouTubeAuthManager
 import com.kiffly.music.data.remote.dto.VideoDataDto
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import java.io.File
 
 class MusicRepository(
     private val apiClient: ApiClient,
-    private val database: KifflyDatabase
+    private val database: KifflyDatabase,
+    val youtubeAuthManager: YouTubeAuthManager? = null,
+    val youtubeAccountService: YouTubeAccountService? = null
 ) {
     private val songDao = database.songDao()
     private val playlistDao = database.playlistDao()
     private val historyDao = database.historyDao()
+
+    val youtubeAuthState: StateFlow<YouTubeAuthState>?
+        get() = youtubeAuthManager?.authState
+
+    fun isYouTubeLoggedIn(): Boolean = youtubeAuthManager?.isLoggedIn() == true
 
     // Direct High-Speed YouTube Search (Instant loading, pure YouTube native)
     suspend fun search(query: String): Result<List<Song>> {
@@ -64,8 +78,17 @@ class MusicRepository(
     )
     private var seedIndex = 0
 
-    // Direct High-Speed YouTube Recommendations (Instant loading, pure YouTube native)
-    suspend fun getRecommendations(forceNextSeed: Boolean = false): Result<List<Song>> {
+    // Personalized YouTube Home recommendations when logged in; instant seed fallback otherwise
+    suspend fun getRecommendationsPage(forceNextSeed: Boolean = false): Result<YouTubeFeedPage> {
+        val ytService = youtubeAccountService
+        if (isYouTubeLoggedIn() && ytService != null) {
+            val personalized = ytService.fetchHomeRecommendations()
+            val page = personalized.getOrNull()
+            if (page != null && page.songs.isNotEmpty()) {
+                return Result.success(page)
+            }
+        }
+
         if (forceNextSeed) {
             seedIndex = (seedIndex + 1) % recommendationSeeds.size
         }
@@ -73,15 +96,99 @@ class MusicRepository(
 
         val directRecs = DirectYouTubeSearcher.search(currentSeed)
         if (directRecs.isNotEmpty()) {
-            return Result.success(directRecs)
+            return Result.success(YouTubeFeedPage(songs = directRecs, isPersonalized = false))
         }
 
         val fallback = DirectYouTubeSearcher.search("lagu indonesia terpopuler hits terbaru")
         if (fallback.isNotEmpty()) {
-            return Result.success(fallback)
+            return Result.success(YouTubeFeedPage(songs = fallback, isPersonalized = false))
         }
 
         return Result.failure(Exception("Gagal memuat rekomendasi musik"))
+    }
+
+    suspend fun getPersonalizedRecommendationsNextPage(
+        continuationToken: String,
+        apiKey: String,
+        clientVersion: String
+    ): Result<YouTubeFeedPage> {
+        val ytService = youtubeAccountService
+            ?: return Result.failure(Exception("Layanan akun YouTube belum siap."))
+        return ytService.fetchHomeRecommendationsNextPage(continuationToken, apiKey, clientVersion)
+    }
+
+    suspend fun getRecommendations(forceNextSeed: Boolean = false): Result<List<Song>> {
+        return getRecommendationsPage(forceNextSeed = forceNextSeed).map { it.songs }
+    }
+
+    // YouTube Account Playlist Management
+    suspend fun getYouTubePlaylists(): Result<List<YouTubePlaylist>> {
+        val ytService = youtubeAccountService
+            ?: return Result.failure(Exception("Layanan akun YouTube belum tersedia."))
+        return ytService.fetchUserPlaylists()
+    }
+
+    suspend fun getYouTubePlaylistDetail(
+        playlistId: String,
+        fallbackTitle: String
+    ): Result<YouTubePlaylistDetailPage> {
+        val ytService = youtubeAccountService
+            ?: return Result.failure(Exception("Layanan akun YouTube belum tersedia."))
+        return ytService.fetchPlaylistDetail(playlistId, fallbackTitle)
+    }
+
+    suspend fun getYouTubePlaylistDetailNextPage(
+        playlistId: String,
+        continuationToken: String,
+        apiKey: String,
+        clientVersion: String
+    ): Result<YouTubePlaylistDetailPage> {
+        val ytService = youtubeAccountService
+            ?: return Result.failure(Exception("Layanan akun YouTube belum tersedia."))
+        return ytService.fetchPlaylistDetailNextPage(playlistId, continuationToken, apiKey, clientVersion)
+    }
+
+    suspend fun createYouTubePlaylist(
+        title: String,
+        privacyStatus: String = "PRIVATE",
+        description: String = "",
+        videoIds: List<String> = emptyList()
+    ): Result<String> {
+        val ytService = youtubeAccountService
+            ?: return Result.failure(Exception("Layanan akun YouTube belum tersedia."))
+        return ytService.createPlaylist(title, privacyStatus, description, videoIds)
+    }
+
+    suspend fun deleteYouTubePlaylist(playlistId: String): Result<Unit> {
+        val ytService = youtubeAccountService
+            ?: return Result.failure(Exception("Layanan akun YouTube belum tersedia."))
+        return ytService.deletePlaylist(playlistId)
+    }
+
+    suspend fun renameYouTubePlaylist(
+        playlistId: String,
+        newTitle: String,
+        privacyStatus: String? = null
+    ): Result<Unit> {
+        val ytService = youtubeAccountService
+            ?: return Result.failure(Exception("Layanan akun YouTube belum tersedia."))
+        return ytService.renamePlaylist(playlistId, newTitle, privacyStatus)
+    }
+
+    suspend fun addVideoToYouTubePlaylist(playlistId: String, videoId: String): Result<Unit> {
+        val ytService = youtubeAccountService
+            ?: return Result.failure(Exception("Layanan akun YouTube belum tersedia."))
+        return ytService.addVideoToPlaylist(playlistId, videoId)
+    }
+
+    suspend fun removeVideoFromYouTubePlaylist(
+        playlistId: String,
+        videoId: String,
+        setVideoId: String? = null
+    ): Result<Unit> {
+        val ytService = youtubeAccountService
+            ?: return Result.failure(Exception("Layanan akun YouTube belum tersedia."))
+        return ytService.removeVideoFromPlaylist(playlistId, videoId, setVideoId)
     }
 
     suspend fun getChannelPage(song: Song): Result<ChannelPageResult> {

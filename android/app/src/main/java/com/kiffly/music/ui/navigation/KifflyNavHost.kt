@@ -73,8 +73,10 @@ import com.kiffly.music.ui.screens.localmusic.LocalMusicScreen
 import com.kiffly.music.ui.screens.nowplaying.NowPlayingScreen
 import com.kiffly.music.ui.screens.playlist.PlaylistDetailScreen
 import com.kiffly.music.ui.screens.playlist.PlaylistScreen
+import com.kiffly.music.ui.screens.playlist.YouTubePlaylistDetailScreen
 import com.kiffly.music.ui.screens.search.SearchScreen
 import com.kiffly.music.ui.screens.settings.SettingsScreen
+import com.kiffly.music.ui.screens.settings.YouTubeLoginScreen
 import com.kiffly.music.ui.screens.splash.SplashScreen
 import com.kiffly.music.ui.theme.CyanAccent
 import com.kiffly.music.ui.theme.DarkBackground
@@ -115,6 +117,8 @@ fun KifflyNavHost(
 
     val songForPlaylist by musicViewModel.selectedSongForPlaylist.collectAsState()
     val playlists by musicViewModel.playlists.collectAsState()
+    val youtubeAuthState by musicViewModel.youtubeAuthState.collectAsState()
+    val youtubePlaylists by musicViewModel.youtubePlaylists.collectAsState()
     val updateState by settingsViewModel.updateState.collectAsState()
 
     LaunchedEffect(Unit) {
@@ -170,16 +174,18 @@ fun KifflyNavHost(
 
     // Global Add To Playlist Dialog
     if (songForPlaylist != null) {
+        val targetSong = songForPlaylist!!
+        val canAddToYouTube = youtubeAuthState.isLoggedIn && !targetSong.id.startsWith("local_")
         AddToPlaylistDialog(
-            song = songForPlaylist!!,
+            song = targetSong,
             playlists = playlists,
             onDismiss = { musicViewModel.closeAddToPlaylistDialog() },
             onPlaylistSelected = { playlistId ->
                 val targetPlaylist = playlists.find { it.id == playlistId }
-                musicViewModel.addSongToPlaylist(playlistId, songForPlaylist!!)
+                musicViewModel.addSongToPlaylist(playlistId, targetSong)
                 Toast.makeText(
                     context,
-                    "\"${songForPlaylist!!.title}\" ditambahkan ke playlist ${targetPlaylist?.name ?: ""}".trim(),
+                    "\"${targetSong.title}\" ditambahkan ke playlist ${targetPlaylist?.name ?: ""}".trim(),
                     Toast.LENGTH_SHORT
                 ).show()
                 musicViewModel.closeAddToPlaylistDialog()
@@ -187,7 +193,29 @@ fun KifflyNavHost(
             onCreateNewPlaylist = { name ->
                 musicViewModel.createPlaylist(name)
                 Toast.makeText(context, "Playlist \"$name\" dibuat", Toast.LENGTH_SHORT).show()
-            }
+            },
+            youtubePlaylists = youtubePlaylists,
+            showYouTubeSection = canAddToYouTube,
+            onYouTubePlaylistSelected = if (canAddToYouTube) {
+                { ytPl ->
+                    musicViewModel.addSongToYouTubePlaylist(ytPl.id, ytPl.title, targetSong) { _, msg ->
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                    musicViewModel.closeAddToPlaylistDialog()
+                }
+            } else null,
+            onCreateNewYouTubePlaylist = if (canAddToYouTube) {
+                { newName ->
+                    musicViewModel.createYouTubePlaylist(
+                        title = newName,
+                        privacyStatus = "PRIVATE",
+                        initialVideoId = targetSong.id
+                    ) { _, msg ->
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                    musicViewModel.closeAddToPlaylistDialog()
+                }
+            } else null
         )
     }
 
@@ -636,7 +664,51 @@ fun KifflyNavHost(
 
             composable(Screen.Settings.route) {
                 SettingsScreen(
-                    viewModel = settingsViewModel
+                    viewModel = settingsViewModel,
+                    onOpenYouTubeLogin = {
+                        navController.navigate(Screen.YouTubeLogin.route)
+                    },
+                    onOpenYouTubePlaylists = {
+                        musicViewModel.setPlaylistSelectedTab(1)
+                        navController.navigate(Screen.Playlists.route) {
+                            popUpTo(Screen.Home.route) {
+                                saveState = true
+                            }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    }
+                )
+            }
+
+            composable(Screen.YouTubeLogin.route) {
+                YouTubeLoginScreen(
+                    authManager = settingsViewModel.youtubeAuthManager,
+                    accountService = settingsViewModel.youtubeAccountService,
+                    onLoginSuccess = {
+                        musicViewModel.loadRecommendations(forceNextSeed = false)
+                        musicViewModel.loadYouTubePlaylists(forceRefresh = true)
+                        navController.popBackStack()
+                    },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            composable(
+                route = Screen.YouTubePlaylistDetail.route,
+                arguments = listOf(
+                    navArgument("playlistId") { type = NavType.StringType },
+                    navArgument("playlistName") { type = NavType.StringType }
+                )
+            ) { backStackEntry ->
+                val playlistId = backStackEntry.arguments?.getString("playlistId").orEmpty()
+                val playlistName = backStackEntry.arguments?.getString("playlistName") ?: "Playlist YouTube"
+                YouTubePlaylistDetailScreen(
+                    playlistId = playlistId,
+                    initialPlaylistName = playlistName,
+                    viewModel = musicViewModel,
+                    onBack = { navController.popBackStack() },
+                    onNavigate = { route -> navController.navigate(route) }
                 )
             }
 

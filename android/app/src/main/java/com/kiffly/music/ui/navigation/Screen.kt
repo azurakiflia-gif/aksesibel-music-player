@@ -19,4 +19,10 @@ sealed class Screen(val route: String) {
     object History : Screen("history")
     object Channel : Screen("channel")
     object Settings : Screen("settings")
+    object YouTubeLogin : Screen("youtube_login")
+    object YouTubePlaylistDetail : Screen("yt_playlist_detail/{playlistId}/{playlistName}") {
+        fun createRoute(playlistId: String, playlistName: String): String {
+            return "yt_playlist_detail/${Uri.encode(playlistId)}/${Uri.encode(playlistName)}"
+        }
+    }
 }

@@ -45,6 +45,9 @@ object AppUpdateManager {
     private const val UPDATES_DIR = "updates"
 
     val CURRENT_VERSION_HIGHLIGHTS: List<Pair<String, String>> = listOf(
+        "Login Akun YouTube di Pengaturan" to "Masuk langsung dengan akun Google/YouTube secara aman untuk membuka rekomendasi pribadi dan pengelolaan playlist YouTube.",
+        "Rekomendasi Tontonan Pribadi YouTube" to "Beranda otomatis menampilkan rekomendasi video & musik sesuai akun YouTube Anda lengkap dengan muat otomatis saat digulir.",
+        "Kelola Playlist YouTube Lengkap" to "Lihat, buat, edit nama/privasi, hapus playlist, serta tambah/hapus lagu pada playlist YouTube (termasuk Tonton Nanti & Video yang Disukai) dan simpan ke playlist lokal.",
         "Pemisah Vokal & Instrumen AI (37 Model)" to "Hapus vokal atau pisahkan Drum, Bass, Gitar, hingga 6 stem langsung dari menu pemutar tanpa perlu isi token.",
         "Putar & Progres Unduh di Jendela Vocal Remover" to "Pratinjau hasil vokal/karaoke langsung di dialog pemisahan disertai indikator persentase & MB unduhan.",
         "Nada Suara Jernih Bebas Pecah (Float32 Phase Vocoder)" to "Pengaturan naik/turun nada musik kini memakai pemroses khusus musik agar vokal dan instrumen tetap halus.",

@@ -6,7 +6,10 @@ import android.os.Environment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.kiffly.music.data.model.YouTubeAuthState
 import com.kiffly.music.data.remote.ApiClient
+import com.kiffly.music.data.remote.YouTubeAccountService
+import com.kiffly.music.data.remote.YouTubeAuthManager
 import com.kiffly.music.player.AppUpdateInfo
 import com.kiffly.music.player.AppUpdateManager
 import com.kiffly.music.player.UpdateCheckResult
@@ -31,7 +34,9 @@ sealed class AppUpdateUiState {
 
 class SettingsViewModel(
     private val context: Context,
-    private val apiClient: ApiClient
+    private val apiClient: ApiClient,
+    val youtubeAuthManager: YouTubeAuthManager? = null,
+    val youtubeAccountService: YouTubeAccountService? = null
 ) : ViewModel() {
 
     private val prefs: SharedPreferences =
@@ -351,14 +356,53 @@ class SettingsViewModel(
             _isClearingCache.value = false
         }
     }
+
+    // YouTube Account Login State & Actions
+    private val fallbackAuthState = MutableStateFlow(YouTubeAuthState())
+    val youtubeAuthState: StateFlow<YouTubeAuthState> =
+        youtubeAuthManager?.authState ?: fallbackAuthState.asStateFlow()
+
+    private val _isSyncingYouTube = MutableStateFlow(false)
+    val isSyncingYouTube: StateFlow<Boolean> = _isSyncingYouTube.asStateFlow()
+
+    private val _youtubeStatusMessage = MutableStateFlow<String?>(null)
+    val youtubeStatusMessage: StateFlow<String?> = _youtubeStatusMessage.asStateFlow()
+
+    fun clearYouTubeStatusMessage() {
+        _youtubeStatusMessage.value = null
+    }
+
+    fun syncYouTubeAccount() {
+        val service = youtubeAccountService ?: return
+        val manager = youtubeAuthManager ?: return
+        if (!manager.isLoggedIn() || _isSyncingYouTube.value) return
+        _isSyncingYouTube.value = true
+        viewModelScope.launch {
+            val result = service.fetchAccountProfile()
+            result.onSuccess { profile ->
+                manager.updateProfile(profile)
+                _youtubeStatusMessage.value = "Akun YouTube tersinkron: ${profile.name}"
+            }.onFailure { err ->
+                _youtubeStatusMessage.value = err.message ?: "Gagal menyinkronkan akun YouTube"
+            }
+            _isSyncingYouTube.value = false
+        }
+    }
+
+    fun logoutYouTube() {
+        youtubeAuthManager?.clearSession(clearWebViewCookies = true)
+        _youtubeStatusMessage.value = "Berhasil keluar dari akun YouTube"
+    }
 }
 
 class SettingsViewModelFactory(
     private val context: Context,
-    private val apiClient: ApiClient
+    private val apiClient: ApiClient,
+    private val youtubeAuthManager: YouTubeAuthManager? = null,
+    private val youtubeAccountService: YouTubeAccountService? = null
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
-        return SettingsViewModel(context, apiClient) as T
+        return SettingsViewModel(context, apiClient, youtubeAuthManager, youtubeAccountService) as T
     }
 }
