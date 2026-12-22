@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
@@ -70,7 +71,6 @@ import com.kiffly.music.ui.theme.CyanAccent
 import com.kiffly.music.ui.theme.DarkBackground
 import com.kiffly.music.ui.theme.DarkSurfaceElevated
 import com.kiffly.music.ui.theme.PrimaryPurple
-import com.kiffly.music.ui.theme.SuccessGreen
 import com.kiffly.music.ui.theme.TextMuted
 import com.kiffly.music.ui.theme.TextPrimary
 import com.kiffly.music.ui.theme.TextSecondary
@@ -87,8 +87,6 @@ fun HomeScreen(
     onNavigate: (String) -> Unit
 ) {
     val recommendations by viewModel.recommendations.collectAsState()
-    val isPersonalizedRecs by viewModel.isPersonalizedRecommendations.collectAsState()
-    val isMusicOnlyFeed by viewModel.isMusicOnlyFeed.collectAsState()
     val youtubeAuthState by viewModel.youtubeAuthState.collectAsState()
     val isLoadingRecs by viewModel.isLoadingRecommendations.collectAsState()
     val isLoadingMoreRecs by viewModel.isLoadingMoreRecommendations.collectAsState()
@@ -368,21 +366,32 @@ fun HomeScreen(
                                         contentDescription = "Tutup hasil pencarian"
                                     }
                             )
-                            Text(
-                                text = "Putar Semua",
-                                color = PrimaryPurple,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier
-                                    .clickable(role = talkBackRole(screenReaderEnabled)) {
-                                        viewModel.playQueue(searchResults, 0)
-                                        onNavigate(Screen.NowPlaying.route)
-                                    }
-                                    .talkBackSemantics(screenReaderEnabled) {
-                                        role = Role.Button
-                                        contentDescription = "Putar semua"
-                                    }
-                            )
+                            Button(
+                                onClick = {
+                                    viewModel.playQueue(searchResults, 0)
+                                    onNavigate(Screen.NowPlaying.route)
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryPurple),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
+                                    contentDescription = "Putar semua"
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Putar Semua",
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                 }
@@ -517,72 +526,63 @@ fun HomeScreen(
                 }
             }
 
-            // Recommendations Section with automatic refresh on scroll-to-bottom
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = when {
-                                isPersonalizedRecs && youtubeAuthState.isLoggedIn && isMusicOnlyFeed -> "Rekomendasi Musik"
-                                isPersonalizedRecs && youtubeAuthState.isLoggedIn -> "Rekomendasi YouTube"
-                                isMusicOnlyFeed -> "Rekomendasi Musik"
-                                else -> "Rekomendasi Video"
-                            },
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary,
-                            modifier = Modifier.talkBackHeading(screenReaderEnabled)
-                        )
-                        if (isPersonalizedRecs && youtubeAuthState.isLoggedIn) {
-                            val modeLabel = if (isMusicOnlyFeed) "Musik saja" else "Semua tontonan"
-                            Text(
-                                text = "$modeLabel • ${youtubeAuthState.accountName.ifBlank { "Akun YouTube" }}",
-                                fontSize = 11.sp,
-                                color = SuccessGreen,
-                                fontWeight = FontWeight.Medium
-                            )
+            // Clean, minimal action bar above recommendations (no clutter headings or account mode subtitle)
+            if (recommendations.isNotEmpty() || !isLoadingRecs) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (recommendations.isNotEmpty()) {
+                            Button(
+                                onClick = {
+                                    viewModel.playQueue(recommendations, 0)
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryPurple),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
+                                    contentDescription = "Putar semua"
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Putar Semua",
+                                    fontSize = 13.sp,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        } else {
+                            Spacer(modifier = Modifier.width(1.dp))
                         }
-                    }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
                             onClick = { viewModel.refreshRecommendations() },
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier
+                                .size(38.dp)
+                                .talkBackSemantics(screenReaderEnabled) {
+                                    contentDescription = "Segarkan"
+                                }
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
-                                contentDescription = "Segarkan",
+                                contentDescription = null,
                                 tint = CyanAccent,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(6.dp))
-
-                        if (recommendations.isNotEmpty()) {
-                            Text(
-                                text = "Putar Semua",
-                                fontSize = 13.sp,
-                                color = PrimaryPurple,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier
-                                    .clickable(role = talkBackRole(screenReaderEnabled)) {
-                                        viewModel.playQueue(recommendations, 0)
-                                    }
-                                    .talkBackSemantics(screenReaderEnabled) {
-                                        role = Role.Button
-                                        contentDescription = "Putar semua"
-                                    }
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                     }
-                }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
             }
 
             if (isLoadingRecs) {
