@@ -28,6 +28,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,13 +52,16 @@ import com.kiffly.music.ui.util.talkBackClearSemantics
 import com.kiffly.music.ui.util.talkBackDescription
 import com.kiffly.music.ui.util.talkBackRole
 import com.kiffly.music.ui.util.talkBackSemantics
+import kotlinx.coroutines.flow.StateFlow
 
 @Composable
 fun MiniPlayer(
     currentSong: Song?,
     isPlaying: Boolean,
-    currentPositionMs: Long,
-    durationMs: Long,
+    currentPositionMs: Long = 0L,
+    durationMs: Long = 0L,
+    currentPositionMsFlow: StateFlow<Long>? = null,
+    durationMsFlow: StateFlow<Long>? = null,
     onPlayPauseClick: () -> Unit,
     onNextClick: () -> Unit,
     onExpandClick: () -> Unit,
@@ -70,10 +75,6 @@ fun MiniPlayer(
         modifier = modifier
     ) {
         if (currentSong == null) return@AnimatedVisibility
-
-        val progress = if (durationMs > 0) {
-            (currentPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-        } else 0f
 
         Card(
             modifier = Modifier
@@ -146,7 +147,7 @@ fun MiniPlayer(
                     IconButton(
                         onClick = onPlayPauseClick,
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(44.dp)
                             .clip(CircleShape)
                             .background(PrimaryPurple.copy(alpha = 0.2f))
                     ) {
@@ -163,7 +164,7 @@ fun MiniPlayer(
                     // Next Button
                     IconButton(
                         onClick = onNextClick,
-                        modifier = Modifier.size(40.dp)
+                        modifier = Modifier.size(44.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.SkipNext,
@@ -174,17 +175,47 @@ fun MiniPlayer(
                     }
                 }
 
-                // Progress Bar (cleared from TalkBack live tree only when screen reader is active)
-                LinearProgressIndicator(
-                    progress = progress,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.5.dp)
-                        .talkBackClearSemantics(enabled = screenReaderEnabled),
-                    color = PrimaryPurple,
-                    trackColor = TextMuted.copy(alpha = 0.2f)
+                // Isolated Progress Bar so only this 2.5dp strip recomposes on every playback tick
+                MiniPlayerProgressBar(
+                    fallbackPositionMs = currentPositionMs,
+                    fallbackDurationMs = durationMs,
+                    currentPositionMsFlow = currentPositionMsFlow,
+                    durationMsFlow = durationMsFlow,
+                    screenReaderEnabled = screenReaderEnabled
                 )
             }
         }
     }
+}
+
+@Composable
+private fun MiniPlayerProgressBar(
+    fallbackPositionMs: Long,
+    fallbackDurationMs: Long,
+    currentPositionMsFlow: StateFlow<Long>?,
+    durationMsFlow: StateFlow<Long>?,
+    screenReaderEnabled: Boolean
+) {
+    val posMs = if (currentPositionMsFlow != null) {
+        val state by currentPositionMsFlow.collectAsState()
+        state
+    } else fallbackPositionMs
+    val durMs = if (durationMsFlow != null) {
+        val state by durationMsFlow.collectAsState()
+        state
+    } else fallbackDurationMs
+
+    val progress = if (durMs > 0L) {
+        (posMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+
+    LinearProgressIndicator(
+        progress = { progress },
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(2.5.dp)
+            .talkBackClearSemantics(enabled = screenReaderEnabled),
+        color = PrimaryPurple,
+        trackColor = TextMuted.copy(alpha = 0.2f)
+    )
 }

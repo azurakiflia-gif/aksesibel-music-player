@@ -182,7 +182,7 @@ fun SongItemRow(
                                 role = Role.Button
                                 contentDescription = "Channel ${song.artist}"
                             }
-                            .padding(vertical = 2.dp),
+                            .padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(

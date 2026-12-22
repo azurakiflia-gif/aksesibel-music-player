@@ -388,7 +388,10 @@ fun HomeScreen(
                     }
                 }
 
-                itemsIndexed(searchResults) { _, song ->
+                itemsIndexed(
+                    items = searchResults,
+                    key = { index, song -> "search_${song.id}_$index" }
+                ) { _, song ->
                     SongItemRow(
                         song = song,
                         isCurrentPlaying = currentSong?.id == song.id,
@@ -589,7 +592,10 @@ fun HomeScreen(
                     }
                 }
             } else if (recommendations.isNotEmpty()) {
-                itemsIndexed(recommendations) { index, song ->
+                itemsIndexed(
+                    items = recommendations,
+                    key = { index, song -> "rec_${song.id}_$index" }
+                ) { index, song ->
                     SongItemRow(
                         song = song,
                         isCurrentPlaying = currentSong?.id == song.id,

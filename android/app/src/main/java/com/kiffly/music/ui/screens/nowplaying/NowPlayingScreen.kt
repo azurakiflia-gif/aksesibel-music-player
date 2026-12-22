@@ -159,8 +159,6 @@ fun NowPlayingScreen(
 ) {
     val currentSong by viewModel.currentSong.collectAsState()
     val isPlaying by viewModel.isPlaying.collectAsState()
-    val currentPosMs by viewModel.currentPositionMs.collectAsState()
-    val durationMs by viewModel.durationMs.collectAsState()
     val isBuffering by viewModel.isBuffering.collectAsState()
     val isShuffle by viewModel.isShuffle.collectAsState()
     val repeatMode by viewModel.repeatMode.collectAsState()
@@ -181,8 +179,6 @@ fun NowPlayingScreen(
     var showAiSepDialog by remember { mutableStateOf(false) }
     val aiSeparationState by viewModel.aiSeparationState.collectAsState()
     val stemDownloadProgress by viewModel.stemDownloadProgress.collectAsState()
-    var isUserDraggingSlider by remember { mutableStateOf(false) }
-    var sliderDragValue by remember { mutableFloatStateOf(0f) }
     var menuExpanded by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val screenReaderEnabled = LocalScreenReaderEnabled.current
@@ -249,7 +245,7 @@ fun NowPlayingScreen(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(42.dp)
                         .clip(CircleShape)
                         .clickable(role = talkBackRole(screenReaderEnabled)) { onCollapse() }
                         .talkBackSemantics(screenReaderEnabled) {
@@ -300,8 +296,8 @@ fun NowPlayingScreen(
                     // Queue Button
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(18.dp))
+                            .size(42.dp)
+                            .clip(CircleShape)
                             .background(DarkSurfaceElevated.copy(alpha = 0.85f))
                             .clickable(role = talkBackRole(screenReaderEnabled)) { showQueueSheet = true }
                             .talkBackSemantics(screenReaderEnabled) {
@@ -322,8 +318,8 @@ fun NowPlayingScreen(
                     val eqActive = isEqEnabled || boosterPercent > 0
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(18.dp))
+                            .size(42.dp)
+                            .clip(CircleShape)
                             .background(
                                 if (eqActive) PrimaryPurple.copy(alpha = 0.28f)
                                 else DarkSurfaceElevated.copy(alpha = 0.85f)
@@ -347,8 +343,8 @@ fun NowPlayingScreen(
                     if (isOnlineYouTube) {
                         Row(
                             modifier = Modifier
-                                .height(36.dp)
-                                .clip(RoundedCornerShape(18.dp))
+                                .height(40.dp)
+                                .clip(RoundedCornerShape(20.dp))
                                 .background(
                                     if (isAudioOnlyMode) DarkSurfaceElevated.copy(alpha = 0.85f)
                                     else CyanAccent.copy(alpha = 0.22f)
@@ -647,101 +643,12 @@ fun NowPlayingScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Effective Duration & Position resolution
-        val effectiveDurationMs = when {
-            durationMs > 0L -> durationMs
-            song.durationSeconds > 0 -> song.durationSeconds * 1000L
-            else -> 0L
-        }
-        val effectiveDurationSec = (effectiveDurationMs / 1000f).coerceAtLeast(0f)
-
-        val effectiveCurrentMs = currentPosMs.coerceAtLeast(0L)
-        val effectiveCurrentSec = (effectiveCurrentMs / 1000f).coerceAtLeast(0f)
-
-        // Seek Bar (Slider) - Fully responsive with fast seek support
-        val sliderPosition = if (isUserDraggingSlider) {
-            sliderDragValue
-        } else if (effectiveDurationSec > 0f) {
-            (effectiveCurrentSec / effectiveDurationSec).coerceIn(0f, 1f)
-        } else 0f
-
-        val displayPosMs = if (isUserDraggingSlider) {
-            (sliderDragValue * effectiveDurationMs).toLong()
-        } else effectiveCurrentMs
-
-        val localView = LocalView.current
-        val latestDisplayPosMs = rememberUpdatedState(displayPosMs)
-        val latestDurationMs = rememberUpdatedState(effectiveDurationMs)
-
-        // When a screen reader is active, clear Material3 Slider's live-updating progressBarRangeInfo
-        // and memoize the replacement semantics so playback ticks emit zero TalkBack announcements.
-        val sliderA11yModifier = remember(screenReaderEnabled, viewModel, localView) {
-            if (screenReaderEnabled) {
-                Modifier.talkBackClearAndSetSemantics(enabled = true) {
-                    contentDescription = "Penggeser durasi musik"
-                    customActions = listOf(
-                        CustomAccessibilityAction("Mundur 10 detik") {
-                            viewModel.fastRewind(10)
-                            true
-                        },
-                        CustomAccessibilityAction("Maju 10 detik") {
-                            viewModel.fastForward(10)
-                            true
-                        },
-                        CustomAccessibilityAction("Cek posisi lagu") {
-                            val posText = formatMs(latestDisplayPosMs.value)
-                            val durText = formatMs(latestDurationMs.value)
-                            @Suppress("DEPRECATION")
-                            localView.announceForAccessibility("Posisi $posText dari $durText")
-                            true
-                        }
-                    )
-                }
-            } else {
-                Modifier
-            }
-        }
-
-        Slider(
-            value = sliderPosition,
-            onValueChange = {
-                isUserDraggingSlider = true
-                sliderDragValue = it
-            },
-            onValueChangeFinished = {
-                val targetSec = (sliderDragValue * effectiveDurationSec).coerceAtLeast(0f)
-                val targetMs = (targetSec * 1000f).toLong()
-                viewModel.seekTo(targetMs)
-                isUserDraggingSlider = false
-            },
-            colors = SliderDefaults.colors(
-                thumbColor = PrimaryPurple,
-                activeTrackColor = PrimaryPurple,
-                inactiveTrackColor = TextMuted.copy(alpha = 0.3f)
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(sliderA11yModifier)
+        // Isolated Seek Bar & Timestamps so playback ticks do not recompose buttons on NowPlayingScreen
+        NowPlayingSeekBarSection(
+            viewModel = viewModel,
+            fallbackDurationSeconds = song.durationSeconds,
+            screenReaderEnabled = screenReaderEnabled
         )
-
-        // Timestamps (cleared from TalkBack live tree only when screen reader is active)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .talkBackClearSemantics(screenReaderEnabled),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = formatMs(displayPosMs),
-                fontSize = 12.sp,
-                color = TextMuted
-            )
-            Text(
-                text = formatMs(effectiveDurationMs),
-                fontSize = 12.sp,
-                color = TextMuted
-            )
-        }
 
         Spacer(modifier = Modifier.height(20.dp))
 
@@ -2157,6 +2064,109 @@ private fun EqualizerBottomSheetContent(
         }
 
         Spacer(modifier = Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun NowPlayingSeekBarSection(
+    viewModel: MusicViewModel,
+    fallbackDurationSeconds: Long,
+    screenReaderEnabled: Boolean
+) {
+    val currentPosMs by viewModel.currentPositionMs.collectAsState()
+    val durationMs by viewModel.durationMs.collectAsState()
+    var isUserDraggingSlider by remember { mutableStateOf(false) }
+    var sliderDragValue by remember { mutableFloatStateOf(0f) }
+
+    val effectiveDurationMs = when {
+        durationMs > 0L -> durationMs
+        fallbackDurationSeconds > 0 -> fallbackDurationSeconds * 1000L
+        else -> 0L
+    }
+    val effectiveDurationSec = (effectiveDurationMs / 1000f).coerceAtLeast(0f)
+
+    val effectiveCurrentMs = currentPosMs.coerceAtLeast(0L)
+    val effectiveCurrentSec = (effectiveCurrentMs / 1000f).coerceAtLeast(0f)
+
+    val sliderPosition = if (isUserDraggingSlider) {
+        sliderDragValue
+    } else if (effectiveDurationSec > 0f) {
+        (effectiveCurrentSec / effectiveDurationSec).coerceIn(0f, 1f)
+    } else 0f
+
+    val displayPosMs = if (isUserDraggingSlider) {
+        (sliderDragValue * effectiveDurationMs).toLong()
+    } else effectiveCurrentMs
+
+    val localView = LocalView.current
+    val latestDisplayPosMs = rememberUpdatedState(displayPosMs)
+    val latestDurationMs = rememberUpdatedState(effectiveDurationMs)
+
+    val sliderA11yModifier = remember(screenReaderEnabled, viewModel, localView) {
+        if (screenReaderEnabled) {
+            Modifier.talkBackClearAndSetSemantics(enabled = true) {
+                contentDescription = "Penggeser durasi musik"
+                customActions = listOf(
+                    CustomAccessibilityAction("Mundur 10 detik") {
+                        viewModel.fastRewind(10)
+                        true
+                    },
+                    CustomAccessibilityAction("Maju 10 detik") {
+                        viewModel.fastForward(10)
+                        true
+                    },
+                    CustomAccessibilityAction("Cek posisi lagu") {
+                        val posText = formatMs(latestDisplayPosMs.value)
+                        val durText = formatMs(latestDurationMs.value)
+                        @Suppress("DEPRECATION")
+                        localView.announceForAccessibility("Posisi $posText dari $durText")
+                        true
+                    }
+                )
+            }
+        } else {
+            Modifier
+        }
+    }
+
+    Slider(
+        value = sliderPosition,
+        onValueChange = {
+            isUserDraggingSlider = true
+            sliderDragValue = it
+        },
+        onValueChangeFinished = {
+            val targetSec = (sliderDragValue * effectiveDurationSec).coerceAtLeast(0f)
+            val targetMs = (targetSec * 1000f).toLong()
+            viewModel.seekTo(targetMs)
+            isUserDraggingSlider = false
+        },
+        colors = SliderDefaults.colors(
+            thumbColor = PrimaryPurple,
+            activeTrackColor = PrimaryPurple,
+            inactiveTrackColor = TextMuted.copy(alpha = 0.3f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(sliderA11yModifier)
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .talkBackClearSemantics(screenReaderEnabled),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = formatMs(displayPosMs),
+            fontSize = 12.sp,
+            color = TextMuted
+        )
+        Text(
+            text = formatMs(effectiveDurationMs),
+            fontSize = 12.sp,
+            color = TextMuted
+        )
     }
 }
 

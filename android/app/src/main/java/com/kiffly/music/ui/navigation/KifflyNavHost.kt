@@ -1,6 +1,7 @@
 package com.kiffly.music.ui.navigation
 
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -106,8 +107,6 @@ fun KifflyNavHost(
 
     val currentSong by musicViewModel.currentSong.collectAsState()
     val isPlaying by musicViewModel.isPlaying.collectAsState()
-    val currentPosMs by musicViewModel.currentPositionMs.collectAsState()
-    val durationMs by musicViewModel.durationMs.collectAsState()
     val isAudioOnlyMode by musicViewModel.isAudioOnlyMode.collectAsState()
     val videoOverlayBounds by musicViewModel.videoOverlayBounds.collectAsState()
 
@@ -480,8 +479,8 @@ fun KifflyNavHost(
                         MiniPlayer(
                             currentSong = currentSong,
                             isPlaying = isPlaying,
-                            currentPositionMs = currentPosMs,
-                            durationMs = durationMs,
+                            currentPositionMsFlow = musicViewModel.currentPositionMs,
+                            durationMsFlow = musicViewModel.durationMs,
                             onPlayPauseClick = { if (!hasGlobalOverlay) musicViewModel.togglePlayPause() },
                             onNextClick = { musicViewModel.next() },
                             onExpandClick = { navController.navigate(Screen.NowPlaying.route) }
@@ -547,25 +546,48 @@ fun KifflyNavHost(
             }
 
             // Global persistent YouTube player attached to Activity window;
-            // suppressed from TalkBack only when a screen reader is active.
+            // suppress accessibility & focus whenever hidden or when a screen reader is active.
             val screenReaderEnabled = LocalScreenReaderEnabled.current
             Box(modifier = playerBoxModifier) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
                         musicViewModel.playbackManager.getOrCreatePlayerView(ctx).apply {
-                            importantForAccessibility = if (screenReaderEnabled) {
+                            val block = screenReaderEnabled || !showVideoOverlay
+                            importantForAccessibility = if (block) {
                                 View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                             } else {
                                 View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                             }
+                            descendantFocusability = if (showVideoOverlay) {
+                                ViewGroup.FOCUS_AFTER_DESCENDANTS
+                            } else {
+                                ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                            }
+                            isFocusable = showVideoOverlay
+                            isFocusableInTouchMode = showVideoOverlay
                         }
                     },
                     update = { view ->
-                        view.importantForAccessibility = if (screenReaderEnabled) {
+                        val targetA11y = if (screenReaderEnabled || !showVideoOverlay) {
                             View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                         } else {
                             View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                        }
+                        if (view.importantForAccessibility != targetA11y) {
+                            view.importantForAccessibility = targetA11y
+                        }
+                        val targetFocus = if (showVideoOverlay) {
+                            ViewGroup.FOCUS_AFTER_DESCENDANTS
+                        } else {
+                            ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                        }
+                        if (view.descendantFocusability != targetFocus) {
+                            view.descendantFocusability = targetFocus
+                        }
+                        if (view.isFocusable != showVideoOverlay) {
+                            view.isFocusable = showVideoOverlay
+                            view.isFocusableInTouchMode = showVideoOverlay
                         }
                     }
                 )
