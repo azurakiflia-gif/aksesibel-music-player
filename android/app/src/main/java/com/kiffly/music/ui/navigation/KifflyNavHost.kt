@@ -45,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
@@ -542,17 +543,22 @@ fun KifflyNavHost(
                 Modifier
                     .size(1.dp)
                     .zIndex(-1f)
+                    .clipToBounds()
                     .alpha(0.001f)
             }
 
             // Global persistent YouTube player attached to Activity window;
-            // suppress accessibility & focus whenever hidden or when a screen reader is active.
+            // suppress accessibility, focus & touch whenever hidden or when a screen reader is active.
             val screenReaderEnabled = LocalScreenReaderEnabled.current
             Box(modifier = playerBoxModifier) {
                 AndroidView(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clipToBounds(),
                     factory = { ctx ->
                         musicViewModel.playbackManager.getOrCreatePlayerView(ctx).apply {
+                            clipToOutline = true
+                            clipChildren = true
                             val block = screenReaderEnabled || !showVideoOverlay
                             importantForAccessibility = if (block) {
                                 View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -566,9 +572,17 @@ fun KifflyNavHost(
                             }
                             isFocusable = showVideoOverlay
                             isFocusableInTouchMode = showVideoOverlay
+                            isClickable = showVideoOverlay
+                            isLongClickable = showVideoOverlay
                         }
                     },
                     update = { view ->
+                        if (!view.clipToOutline) {
+                            view.clipToOutline = true
+                        }
+                        if (!view.clipChildren) {
+                            view.clipChildren = true
+                        }
                         val targetA11y = if (screenReaderEnabled || !showVideoOverlay) {
                             View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                         } else {
@@ -588,6 +602,10 @@ fun KifflyNavHost(
                         if (view.isFocusable != showVideoOverlay) {
                             view.isFocusable = showVideoOverlay
                             view.isFocusableInTouchMode = showVideoOverlay
+                        }
+                        if (view.isClickable != showVideoOverlay) {
+                            view.isClickable = showVideoOverlay
+                            view.isLongClickable = showVideoOverlay
                         }
                     }
                 )
