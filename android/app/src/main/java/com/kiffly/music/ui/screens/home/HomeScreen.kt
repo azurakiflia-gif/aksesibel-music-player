@@ -30,7 +30,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -188,19 +187,6 @@ fun HomeScreen(
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary,
                         modifier = Modifier.talkBackHeading(screenReaderEnabled)
-                    )
-                }
-
-                IconButton(
-                    onClick = { onNavigate(Screen.Downloads.route) },
-                    modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
-                        contentDescription = "Unduhan"
-                    }
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Download,
-                        contentDescription = null,
-                        tint = CyanAccent
                     )
                 }
             }
