@@ -667,16 +667,6 @@ fun KifflyNavHost(
                     viewModel = settingsViewModel,
                     onOpenYouTubeLogin = {
                         navController.navigate(Screen.YouTubeLogin.route)
-                    },
-                    onOpenYouTubePlaylists = {
-                        musicViewModel.setPlaylistSelectedTab(1)
-                        navController.navigate(Screen.Playlists.route) {
-                            popUpTo(Screen.Home.route) {
-                                saveState = true
-                            }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
                     }
                 )
             }

@@ -24,7 +24,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Chat
@@ -95,8 +94,7 @@ import com.kiffly.music.ui.viewmodel.SettingsViewModel
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
-    onOpenYouTubeLogin: () -> Unit = {},
-    onOpenYouTubePlaylists: () -> Unit = {}
+    onOpenYouTubeLogin: () -> Unit = {}
 ) {
     val audioQuality by viewModel.audioQuality.collectAsState()
     val backgroundPlayback by viewModel.backgroundPlayback.collectAsState()
@@ -434,31 +432,6 @@ fun SettingsScreen(
                         lineHeight = 17.sp
                     )
                     Spacer(modifier = Modifier.height(12.dp))
-                    Button(
-                        onClick = onOpenYouTubePlaylists,
-                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryPurple),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .talkBackSemantics(screenReaderEnabled) {
-                                contentDescription = "Kelola playlist YouTube"
-                            }
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.QueueMusic,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Kelola Playlist YouTube",
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
