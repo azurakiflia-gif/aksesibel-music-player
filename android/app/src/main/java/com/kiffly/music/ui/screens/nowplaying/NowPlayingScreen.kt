@@ -5,8 +5,11 @@ import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -91,13 +95,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -109,6 +123,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -948,6 +963,7 @@ fun NowPlayingScreen(
                 onToggleEq = { viewModel.setEqEnabled(it) },
                 onSelectPreset = { viewModel.selectEqPreset(it) },
                 onAdjustBand = { index, delta -> viewModel.adjustEqBand(index, delta) },
+                onSetBandLevel = { index, level -> viewModel.setEqBandLevel(index, level) },
                 onIncreaseBooster = { viewModel.increaseBooster() },
                 onDecreaseBooster = { viewModel.decreaseBooster() },
                 onSetBoosterPercent = { viewModel.setBoosterPercent(it) },
@@ -1653,6 +1669,7 @@ private fun EqualizerBottomSheetContent(
     onToggleEq: (Boolean) -> Unit,
     onSelectPreset: (String) -> Unit,
     onAdjustBand: (Int, Int) -> Unit,
+    onSetBandLevel: (Int, Int) -> Unit,
     onIncreaseBooster: () -> Unit,
     onDecreaseBooster: () -> Unit,
     onSetBoosterPercent: (Int) -> Unit,
@@ -1764,82 +1781,158 @@ private fun EqualizerBottomSheetContent(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // 5-Band Equalizer Controls
-        Text(
-            text = "Frekuensi Equalizer",
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = TextSecondary
-        )
+        // 5-Band Graphic Equalizer (Curve + Vertical Sliders with + / - buttons)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Grafik Equalizer",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = TextSecondary
+            )
+            Text(
+                text = "-12 s/d +12 dB",
+                fontSize = 11.sp,
+                color = TextMuted
+            )
+        }
         Spacer(modifier = Modifier.height(8.dp))
 
-        bands.forEach { band ->
-            val dbLabel = if (band.levelDb > 0) "+${band.levelDb} dB" else "${band.levelDb} dB"
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(DarkBackground)
+                .padding(horizontal = 10.dp, vertical = 12.dp)
+        ) {
+            EqGraphicCurveCanvas(
+                bands = bands,
+                isEqEnabled = isEqEnabled,
+                screenReaderEnabled = screenReaderEnabled,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(DarkBackground)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = band.label,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TextPrimary,
-                    modifier = Modifier.width(72.dp)
-                )
+                bands.forEach { band ->
+                    val dbLabel = if (band.levelDb > 0) "+${band.levelDb} dB" else "${band.levelDb} dB"
+                    val isAtMax = band.levelDb >= EQ_MAX_DB
+                    val isAtMin = band.levelDb <= EQ_MIN_DB
 
-                Text(
-                    text = dbLabel,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (band.levelDb != 0 && isEqEnabled) CyanAccent else TextSecondary
-                )
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(DarkSurfaceElevated)
-                            .clickable(role = talkBackRole(screenReaderEnabled)) { onAdjustBand(band.index, -1) }
-                            .talkBackSemantics(screenReaderEnabled) {
-                                role = Role.Button
-                                contentDescription = "Kurangi ${band.label}, $dbLabel"
-                            },
-                        contentAlignment = Alignment.Center
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Remove,
-                            contentDescription = null,
-                            tint = TextPrimary,
-                            modifier = Modifier.size(18.dp)
+                        Text(
+                            text = if (band.levelDb > 0) "+${band.levelDb}" else "${band.levelDb}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (band.levelDb != 0 && isEqEnabled) CyanAccent else TextSecondary,
+                            maxLines = 1,
+                            softWrap = false,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.talkBackClearSemantics(screenReaderEnabled)
                         )
-                    }
 
-                    Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
 
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(DarkSurfaceElevated)
-                            .clickable(role = talkBackRole(screenReaderEnabled)) { onAdjustBand(band.index, +1) }
-                            .talkBackSemantics(screenReaderEnabled) {
-                                role = Role.Button
-                                contentDescription = "Tambah ${band.label}, $dbLabel"
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = null,
-                            tint = TextPrimary,
-                            modifier = Modifier.size(18.dp)
+                        // + Button
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 3.dp)
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (!isAtMax) DarkSurfaceElevated
+                                    else DarkSurfaceElevated.copy(alpha = 0.4f)
+                                )
+                                .clickable(
+                                    enabled = !isAtMax,
+                                    role = talkBackRole(screenReaderEnabled)
+                                ) { onAdjustBand(band.index, +1) }
+                                .talkBackSemantics(screenReaderEnabled) {
+                                    role = Role.Button
+                                    if (isAtMax) disabled()
+                                    contentDescription = "Tambah ${band.label}, $dbLabel"
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = null,
+                                tint = if (!isAtMax) TextPrimary else TextMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        // Vertical Draggable & Tappable Slider
+                        VerticalEqSlider(
+                            bandIndex = band.index,
+                            bandLabel = band.label,
+                            levelDb = band.levelDb,
+                            isEqEnabled = isEqEnabled,
+                            screenReaderEnabled = screenReaderEnabled,
+                            onValueChange = { nextDb -> onSetBandLevel(band.index, nextDb) },
+                            onAdjustDelta = { delta -> onAdjustBand(band.index, delta) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(124.dp)
+                        )
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        // - Button
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 3.dp)
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (!isAtMin) DarkSurfaceElevated
+                                    else DarkSurfaceElevated.copy(alpha = 0.4f)
+                                )
+                                .clickable(
+                                    enabled = !isAtMin,
+                                    role = talkBackRole(screenReaderEnabled)
+                                ) { onAdjustBand(band.index, -1) }
+                                .talkBackSemantics(screenReaderEnabled) {
+                                    role = Role.Button
+                                    if (isAtMin) disabled()
+                                    contentDescription = "Kurangi ${band.label}, $dbLabel"
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Remove,
+                                contentDescription = null,
+                                tint = if (!isAtMin) TextPrimary else TextMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Text(
+                            text = band.label,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            softWrap = false,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.talkBackClearSemantics(screenReaderEnabled)
                         )
                     }
                 }
@@ -2169,4 +2262,308 @@ private fun NowPlayingSeekBarSection(
         )
     }
 }
+
+internal const val EQ_MIN_DB = -12
+internal const val EQ_MAX_DB = 12
+
+internal fun eqDbToFraction(levelDb: Int): Float {
+    return ((levelDb - EQ_MIN_DB).toFloat() / (EQ_MAX_DB - EQ_MIN_DB).toFloat()).coerceIn(0f, 1f)
+}
+
+internal fun eqYToDb(yPx: Float, totalHeightPx: Float, verticalPaddingPx: Float = 0f): Int {
+    val usableHeight = (totalHeightPx - verticalPaddingPx * 2f).coerceAtLeast(1f)
+    val clampedY = (yPx - verticalPaddingPx).coerceIn(0f, usableHeight)
+    val fraction = 1f - (clampedY / usableHeight)
+    val rawDb = EQ_MIN_DB + fraction * (EQ_MAX_DB - EQ_MIN_DB)
+    return rawDb.roundToInt().coerceIn(EQ_MIN_DB, EQ_MAX_DB)
+}
+
+@Composable
+private fun EqGraphicCurveCanvas(
+    bands: List<com.kiffly.music.player.EqBandState>,
+    isEqEnabled: Boolean,
+    screenReaderEnabled: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val lineColor = if (isEqEnabled) CyanAccent else TextMuted
+    val secondaryColor = if (isEqEnabled) PrimaryPurple else TextMuted.copy(alpha = 0.5f)
+    val gridColor = TextMuted.copy(alpha = 0.22f)
+    val zeroLineColor = TextSecondary.copy(alpha = 0.45f)
+
+    Row(
+        modifier = modifier
+            .height(96.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF14141F))
+            .padding(horizontal = 8.dp, vertical = 8.dp)
+            .talkBackClearSemantics(screenReaderEnabled),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(
+            modifier = Modifier
+                .width(26.dp)
+                .fillMaxHeight(),
+            verticalArrangement = Arrangement.SpaceBetween,
+            horizontalAlignment = Alignment.End
+        ) {
+            Text(text = "+12", fontSize = 9.sp, color = TextMuted, maxLines = 1, softWrap = false)
+            Text(text = "0", fontSize = 9.sp, color = TextSecondary, maxLines = 1, softWrap = false)
+            Text(text = "-12", fontSize = 9.sp, color = TextMuted, maxLines = 1, softWrap = false)
+        }
+
+        Spacer(modifier = Modifier.width(6.dp))
+
+        Canvas(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+        ) {
+            val w = size.width
+            val h = size.height
+            val padY = 6.dp.toPx()
+            val usableH = (h - padY * 2f).coerceAtLeast(1f)
+            val topY = padY
+            val midY = padY + usableH * 0.5f
+            val botY = padY + usableH
+
+            val dash = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
+            // Horizontal grid lines (+12, 0, -12 dB)
+            drawLine(gridColor, Offset(0f, topY), Offset(w, topY), strokeWidth = 1.dp.toPx(), pathEffect = dash)
+            drawLine(zeroLineColor, Offset(0f, midY), Offset(w, midY), strokeWidth = 1.2.dp.toPx())
+            drawLine(gridColor, Offset(0f, botY), Offset(w, botY), strokeWidth = 1.dp.toPx(), pathEffect = dash)
+
+            if (bands.isEmpty()) return@Canvas
+
+            val count = bands.size
+            val slotW = w / count.toFloat()
+            val points = bands.mapIndexed { idx, band ->
+                val cx = slotW * idx + slotW * 0.5f
+                val frac = eqDbToFraction(band.levelDb)
+                val cy = topY + (1f - frac) * usableH
+                Offset(cx, cy)
+            }
+
+            // Faint vertical guides and translucent frequency bars from 0 dB baseline
+            val barWidth = (slotW * 0.34f).coerceIn(8.dp.toPx(), 18.dp.toPx())
+            points.forEachIndexed { idx, pt ->
+                drawLine(
+                    color = gridColor.copy(alpha = 0.14f),
+                    start = Offset(pt.x, topY),
+                    end = Offset(pt.x, botY),
+                    strokeWidth = 1.dp.toPx()
+                )
+                val levelDb = bands[idx].levelDb
+                val barTop = minOf(pt.y, midY)
+                val barHeight = abs(pt.y - midY).coerceAtLeast(2.dp.toPx())
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        colors = if (levelDb >= 0) {
+                            listOf(lineColor.copy(alpha = 0.42f), secondaryColor.copy(alpha = 0.12f))
+                        } else {
+                            listOf(secondaryColor.copy(alpha = 0.14f), lineColor.copy(alpha = 0.35f))
+                        },
+                        startY = barTop,
+                        endY = barTop + barHeight
+                    ),
+                    topLeft = Offset(pt.x - barWidth * 0.5f, barTop),
+                    size = Size(barWidth, barHeight),
+                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                )
+            }
+
+            // Smooth cubic Bezier response curve connecting all bands
+            val curvePath = Path().apply {
+                moveTo(0f, points.first().y)
+                lineTo(points.first().x, points.first().y)
+                for (i in 0 until points.size - 1) {
+                    val p0 = points[i]
+                    val p1 = points[i + 1]
+                    val cpX = (p0.x + p1.x) * 0.5f
+                    cubicTo(cpX, p0.y, cpX, p1.y, p1.x, p1.y)
+                }
+                lineTo(w, points.last().y)
+            }
+
+            val fillPath = Path().apply {
+                addPath(curvePath)
+                lineTo(w, midY)
+                lineTo(0f, midY)
+                close()
+            }
+
+            drawPath(
+                path = fillPath,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        lineColor.copy(alpha = if (isEqEnabled) 0.24f else 0.10f),
+                        secondaryColor.copy(alpha = 0.04f)
+                    ),
+                    startY = topY,
+                    endY = botY
+                )
+            )
+
+            drawPath(
+                path = curvePath,
+                color = lineColor,
+                style = Stroke(
+                    width = 2.5.dp.toPx(),
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round
+                )
+            )
+
+            // Node dots at each frequency band
+            points.forEach { pt ->
+                drawCircle(
+                    color = lineColor.copy(alpha = 0.28f),
+                    radius = 6.dp.toPx(),
+                    center = pt
+                )
+                drawCircle(
+                    color = if (isEqEnabled) Color.White else TextSecondary,
+                    radius = 3.2.dp.toPx(),
+                    center = pt
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VerticalEqSlider(
+    bandIndex: Int,
+    bandLabel: String,
+    levelDb: Int,
+    isEqEnabled: Boolean,
+    screenReaderEnabled: Boolean,
+    onValueChange: (Int) -> Unit,
+    onAdjustDelta: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val currentOnValueChange by rememberUpdatedState(onValueChange)
+    val currentOnAdjustDelta by rememberUpdatedState(onAdjustDelta)
+    val currentLevelDb by rememberUpdatedState(levelDb)
+    val currentIsEqEnabled by rememberUpdatedState(isEqEnabled)
+    val dbLabel = if (levelDb > 0) "+$levelDb dB" else "$levelDb dB"
+    val activeColor = if (isEqEnabled) CyanAccent else TextMuted
+    val secondaryColor = if (isEqEnabled) PrimaryPurple else TextMuted.copy(alpha = 0.55f)
+
+    val a11yModifier = if (screenReaderEnabled) {
+        Modifier.clearAndSetSemantics {
+            contentDescription = "Slider $bandLabel, $dbLabel"
+            customActions = listOf(
+                CustomAccessibilityAction("Naikkan 1 dB") {
+                    currentOnAdjustDelta(+1)
+                    true
+                },
+                CustomAccessibilityAction("Turunkan 1 dB") {
+                    currentOnAdjustDelta(-1)
+                    true
+                },
+                CustomAccessibilityAction("Reset ke 0 dB") {
+                    currentOnValueChange(0)
+                    true
+                }
+            )
+        }
+    } else {
+        Modifier
+    }
+
+    Box(
+        modifier = modifier
+            .then(a11yModifier)
+            .pointerInput(bandIndex) {
+                val thumbPadPx = 12.dp.toPx()
+                detectTapGestures { offset ->
+                    val nextDb = eqYToDb(offset.y, size.height.toFloat(), thumbPadPx)
+                    if (nextDb != currentLevelDb || !currentIsEqEnabled) {
+                        currentOnValueChange(nextDb)
+                    }
+                }
+            }
+            .pointerInput(bandIndex) {
+                val thumbPadPx = 12.dp.toPx()
+                detectVerticalDragGestures { change, _ ->
+                    change.consume()
+                    val nextDb = eqYToDb(change.position.y, size.height.toFloat(), thumbPadPx)
+                    if (nextDb != currentLevelDb) {
+                        currentOnValueChange(nextDb)
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val cx = size.width * 0.5f
+            val padY = 12.dp.toPx()
+            val usableH = (size.height - padY * 2f).coerceAtLeast(1f)
+            val topY = padY
+            val midY = padY + usableH * 0.5f
+            val botY = padY + usableH
+            val trackW = 5.dp.toPx()
+
+            // Inactive background track
+            drawRoundRect(
+                color = DarkSurfaceElevated,
+                topLeft = Offset(cx - trackW * 0.5f, topY),
+                size = Size(trackW, usableH),
+                cornerRadius = CornerRadius(trackW * 0.5f, trackW * 0.5f)
+            )
+
+            // 0 dB center notch tick
+            drawLine(
+                color = TextSecondary.copy(alpha = 0.55f),
+                start = Offset(cx - 9.dp.toPx(), midY),
+                end = Offset(cx + 9.dp.toPx(), midY),
+                strokeWidth = 1.2.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+
+            val frac = eqDbToFraction(levelDb)
+            val thumbY = topY + (1f - frac) * usableH
+
+            // Active bar fill from 0 dB baseline to thumb
+            val fillTop = minOf(thumbY, midY)
+            val fillHeight = abs(thumbY - midY)
+            if (fillHeight > 0.5f) {
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        colors = if (levelDb >= 0) {
+                            listOf(activeColor, secondaryColor)
+                        } else {
+                            listOf(secondaryColor, activeColor)
+                        },
+                        startY = fillTop,
+                        endY = fillTop + fillHeight
+                    ),
+                    topLeft = Offset(cx - trackW * 0.5f, fillTop),
+                    size = Size(trackW, fillHeight),
+                    cornerRadius = CornerRadius(trackW * 0.5f, trackW * 0.5f)
+                )
+            }
+
+            // Thumb outer halo
+            drawCircle(
+                color = activeColor.copy(alpha = if (isEqEnabled) 0.25f else 0.14f),
+                radius = 12.dp.toPx(),
+                center = Offset(cx, thumbY)
+            )
+            // Thumb body
+            drawCircle(
+                color = activeColor,
+                radius = 8.dp.toPx(),
+                center = Offset(cx, thumbY)
+            )
+            // Thumb center dot
+            drawCircle(
+                color = DarkBackground,
+                radius = 3.dp.toPx(),
+                center = Offset(cx, thumbY)
+            )
+        }
+    }
+}
+
 

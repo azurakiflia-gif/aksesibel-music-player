@@ -108,20 +108,31 @@ class AudioEffectsManager(context: Context) {
     }
 
     fun adjustBand(bandIndex: Int, deltaDb: Int) {
-        if (!_isEqEnabled.value) {
+        val target = _bands.value.find { it.index == bandIndex } ?: return
+        setBandLevel(bandIndex, target.levelDb + deltaDb)
+    }
+
+    fun setBandLevel(bandIndex: Int, levelDb: Int) {
+        val nextDb = levelDb.coerceIn(minDb, maxDb)
+        val wasDisabled = !_isEqEnabled.value
+        val existing = _bands.value.find { it.index == bandIndex } ?: return
+        if (!wasDisabled && existing.levelDb == nextDb) return
+
+        val editor = prefs.edit()
+        if (wasDisabled) {
             _isEqEnabled.value = true
-            prefs.edit().putBoolean("eq_enabled", true).apply()
+            editor.putBoolean("eq_enabled", true)
         }
-        val updated = _bands.value.map { band ->
-            if (band.index == bandIndex) {
-                val nextDb = (band.levelDb + deltaDb).coerceIn(minDb, maxDb)
-                prefs.edit().putInt("band_$bandIndex", nextDb).apply()
-                band.copy(levelDb = nextDb)
-            } else band
+        if (existing.levelDb != nextDb) {
+            val updated = _bands.value.map { band ->
+                if (band.index == bandIndex) band.copy(levelDb = nextDb) else band
+            }
+            _bands.value = updated
+            editor.putInt("band_$bandIndex", nextDb)
+            _selectedPreset.value = "Kustom"
+            editor.putString("eq_preset", "Kustom")
         }
-        _bands.value = updated
-        _selectedPreset.value = "Kustom"
-        prefs.edit().putString("eq_preset", "Kustom").apply()
+        editor.apply()
         applyCurrentEffects()
     }
 

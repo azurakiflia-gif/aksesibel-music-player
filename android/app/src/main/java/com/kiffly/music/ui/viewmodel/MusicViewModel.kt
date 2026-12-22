@@ -1121,6 +1121,11 @@ class MusicViewModel(
         playbackManager.onAudioEffectsChanged()
     }
 
+    fun setEqBandLevel(bandIndex: Int, levelDb: Int) {
+        playbackManager.audioEffectsManager.setBandLevel(bandIndex, levelDb)
+        playbackManager.onAudioEffectsChanged()
+    }
+
     fun increaseBooster() {
         playbackManager.audioEffectsManager.increaseBooster()
         playbackManager.onAudioEffectsChanged()
