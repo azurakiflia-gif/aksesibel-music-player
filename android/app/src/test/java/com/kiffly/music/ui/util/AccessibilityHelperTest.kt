@@ -29,6 +29,7 @@ class AccessibilityHelperTest {
         val base: Modifier = Modifier
         assertSame(base, base.talkBackHeading(enabled = false))
         assertSame(base, base.talkBackClearSemantics(enabled = false))
+        assertSame(base, base.talkBackClearAndSetSemantics(enabled = false) { contentDescription = "Tes" })
         assertSame(base, base.talkBackSemantics(enabled = false) { contentDescription = "Tes" })
     }
 
@@ -37,6 +38,7 @@ class AccessibilityHelperTest {
         val base: Modifier = Modifier
         assertNotSame(base, base.talkBackHeading(enabled = true))
         assertNotSame(base, base.talkBackClearSemantics(enabled = true))
+        assertNotSame(base, base.talkBackClearAndSetSemantics(enabled = true) { contentDescription = "Tes" })
         assertNotSame(base, base.talkBackSemantics(enabled = true) { contentDescription = "Tes" })
     }
 }

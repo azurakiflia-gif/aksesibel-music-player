@@ -86,6 +86,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,11 +96,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
@@ -124,6 +128,7 @@ import com.kiffly.music.ui.theme.TextMuted
 import com.kiffly.music.ui.theme.TextPrimary
 import com.kiffly.music.ui.theme.TextSecondary
 import com.kiffly.music.ui.util.LocalScreenReaderEnabled
+import com.kiffly.music.ui.util.talkBackClearAndSetSemantics
 import com.kiffly.music.ui.util.talkBackClearSemantics
 import com.kiffly.music.ui.util.talkBackDescription
 import com.kiffly.music.ui.util.talkBackHeading
@@ -664,6 +669,39 @@ fun NowPlayingScreen(
             (sliderDragValue * effectiveDurationMs).toLong()
         } else effectiveCurrentMs
 
+        val localView = LocalView.current
+        val latestDisplayPosMs = rememberUpdatedState(displayPosMs)
+        val latestDurationMs = rememberUpdatedState(effectiveDurationMs)
+
+        // When a screen reader is active, clear Material3 Slider's live-updating progressBarRangeInfo
+        // and memoize the replacement semantics so playback ticks emit zero TalkBack announcements.
+        val sliderA11yModifier = remember(screenReaderEnabled, viewModel, localView) {
+            if (screenReaderEnabled) {
+                Modifier.talkBackClearAndSetSemantics(enabled = true) {
+                    contentDescription = "Penggeser durasi musik"
+                    customActions = listOf(
+                        CustomAccessibilityAction("Mundur 10 detik") {
+                            viewModel.fastRewind(10)
+                            true
+                        },
+                        CustomAccessibilityAction("Maju 10 detik") {
+                            viewModel.fastForward(10)
+                            true
+                        },
+                        CustomAccessibilityAction("Cek posisi lagu") {
+                            val posText = formatMs(latestDisplayPosMs.value)
+                            val durText = formatMs(latestDurationMs.value)
+                            @Suppress("DEPRECATION")
+                            localView.announceForAccessibility("Posisi $posText dari $durText")
+                            true
+                        }
+                    )
+                }
+            } else {
+                Modifier
+            }
+        }
+
         Slider(
             value = sliderPosition,
             onValueChange = {
@@ -683,9 +721,7 @@ fun NowPlayingScreen(
             ),
             modifier = Modifier
                 .fillMaxWidth()
-                .talkBackSemantics(screenReaderEnabled) {
-                    contentDescription = "Penggeser durasi musik"
-                }
+                .then(sliderA11yModifier)
         )
 
         // Timestamps (cleared from TalkBack live tree only when screen reader is active)

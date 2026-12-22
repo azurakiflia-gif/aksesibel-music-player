@@ -83,6 +83,11 @@ inline fun Modifier.talkBackSemantics(
 fun Modifier.talkBackClearSemantics(enabled: Boolean): Modifier =
     if (enabled) this.clearAndSetSemantics {} else this
 
+fun Modifier.talkBackClearAndSetSemantics(
+    enabled: Boolean,
+    properties: SemanticsPropertyReceiver.() -> Unit
+): Modifier = if (enabled) this.clearAndSetSemantics(properties) else this
+
 fun Modifier.talkBackHeading(enabled: Boolean): Modifier =
     if (enabled) this.semantics { heading() } else this
 
