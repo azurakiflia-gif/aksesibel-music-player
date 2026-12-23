@@ -86,6 +86,7 @@ class MusicViewModel(
     private var recsApiKey: String? = null
     private var recsClientVersion: String = "2.20241201.00.00"
     private var recsFeedSource: String = "seed"
+    private val seenRecommendationIds = LinkedHashSet<String>()
 
     // Playlist Tab State (0 = Lokal, 1 = YouTube)
     private val _playlistSelectedTab = MutableStateFlow(0)
@@ -535,11 +536,25 @@ class MusicViewModel(
         }
     }
 
+    private fun recordSeenRecommendations(songs: List<Song>) {
+        songs.forEach { song ->
+            seenRecommendationIds.remove(song.id)
+            seenRecommendationIds.add(song.id)
+        }
+        while (seenRecommendationIds.size > 160) {
+            val first = seenRecommendationIds.firstOrNull() ?: break
+            seenRecommendationIds.remove(first)
+        }
+    }
+
     fun loadRecommendations(forceNextSeed: Boolean = false) {
         viewModelScope.launch {
             _isLoadingRecommendations.value = true
             val result = musicRepository.getRecommendationsPage(forceNextSeed = forceNextSeed)
             result.onSuccess { page ->
+                if (!forceNextSeed) {
+                    seenRecommendationIds.clear()
+                }
                 _recommendations.value = page.songs
                 _isPersonalizedRecommendations.value = page.isPersonalized
                 _isMusicOnlyFeed.value = page.isMusicOnly
@@ -547,6 +562,7 @@ class MusicViewModel(
                 recsApiKey = page.apiKey
                 recsClientVersion = page.clientVersion
                 recsFeedSource = page.feedSource
+                recordSeenRecommendations(page.songs)
                 _isLoadingRecommendations.value = false
             }.onFailure {
                 _isLoadingRecommendations.value = false
@@ -555,21 +571,77 @@ class MusicViewModel(
     }
 
     fun refreshRecommendations(silent: Boolean = false) {
+        if (_isLoadingRecommendations.value && !silent) return
         viewModelScope.launch {
             if (!silent) _isLoadingRecommendations.value = true
-            val result = musicRepository.getRecommendationsPage(forceNextSeed = true)
-            result.onSuccess { page ->
-                _recommendations.value = page.songs
-                _isPersonalizedRecommendations.value = page.isPersonalized
-                _isMusicOnlyFeed.value = page.isMusicOnly
-                recsContinuationToken = page.nextContinuationToken
-                recsApiKey = page.apiKey
-                recsClientVersion = page.clientVersion
-                recsFeedSource = page.feedSource
-                _isLoadingRecommendations.value = false
-            }.onFailure {
-                _isLoadingRecommendations.value = false
+
+            val previousSongs = _recommendations.value
+            val previousIds = previousSongs.mapTo(HashSet()) { it.id }
+            recordSeenRecommendations(previousSongs)
+
+            val token = recsContinuationToken
+            val key = recsApiKey
+            var chosenPage: com.kiffly.music.data.model.YouTubeFeedPage? = null
+
+            // 1. Try next personalized continuation page so logged-in users get genuinely new songs
+            if (_isPersonalizedRecommendations.value && !token.isNullOrBlank() && !key.isNullOrBlank()) {
+                val nextPage = musicRepository.getPersonalizedRecommendationsNextPage(
+                    continuationToken = token,
+                    apiKey = key,
+                    clientVersion = recsClientVersion,
+                    feedSource = recsFeedSource
+                ).getOrNull()
+                if (nextPage != null && nextPage.songs.isNotEmpty()) {
+                    recsContinuationToken = if (nextPage.nextContinuationToken == token) null else nextPage.nextContinuationToken
+                    if (!nextPage.apiKey.isNullOrBlank()) recsApiKey = nextPage.apiKey
+                    recsClientVersion = nextPage.clientVersion
+                    recsFeedSource = nextPage.feedSource
+                    val hasFresh = nextPage.songs.any { it.id !in seenRecommendationIds || it.id !in previousIds }
+                    if (hasFresh) {
+                        chosenPage = nextPage
+                    }
+                } else {
+                    recsContinuationToken = null
+                }
             }
+
+            // 2. Fallback: re-fetch home/music page (or next seed when signed out)
+            if (chosenPage == null) {
+                val primaryPage = musicRepository.getRecommendationsPage(forceNextSeed = true).getOrNull()
+                if (primaryPage != null && primaryPage.songs.isNotEmpty()) {
+                    val hasFresh = primaryPage.songs.any { it.id !in previousIds }
+                    if (hasFresh) {
+                        chosenPage = primaryPage
+                    } else {
+                        // 3. YouTube returned identical cached home songs -> fetch a fresh rotating music seed
+                        val seedPage = musicRepository.fetchSeedRecommendations(forceNextSeed = true).getOrNull()
+                        chosenPage = if (seedPage != null && seedPage.songs.any { it.id !in previousIds }) {
+                            seedPage
+                        } else {
+                            primaryPage
+                        }
+                    }
+                }
+            }
+
+            if (chosenPage != null) {
+                val refreshed = selectRefreshedRecommendations(
+                    previousSongs = previousSongs,
+                    incomingSongs = chosenPage.songs,
+                    seenIds = seenRecommendationIds
+                )
+                _recommendations.value = refreshed
+                _isPersonalizedRecommendations.value = chosenPage.isPersonalized
+                _isMusicOnlyFeed.value = chosenPage.isMusicOnly
+                if (chosenPage.feedSource != "seed" && chosenPage.nextContinuationToken != token) {
+                    recsContinuationToken = chosenPage.nextContinuationToken
+                    if (!chosenPage.apiKey.isNullOrBlank()) recsApiKey = chosenPage.apiKey
+                    recsClientVersion = chosenPage.clientVersion
+                    recsFeedSource = chosenPage.feedSource
+                }
+                recordSeenRecommendations(refreshed)
+            }
+            _isLoadingRecommendations.value = false
         }
     }
 
@@ -963,6 +1035,37 @@ class MusicViewModel(
     }
 
     companion object {
+        internal fun selectRefreshedRecommendations(
+            previousSongs: List<Song>,
+            incomingSongs: List<Song>,
+            seenIds: Set<String>,
+            shuffle: (List<Song>) -> List<Song> = { it.shuffled() }
+        ): List<Song> {
+            val unique = incomingSongs.distinctBy { it.id }
+            if (unique.isEmpty()) return previousSongs
+
+            val previousIds = previousSongs.mapTo(HashSet()) { it.id }
+            val unseen = unique.filter { it.id !in seenIds }
+            val notPrevious = unique.filter { it.id !in previousIds }
+
+            val picked = when {
+                unseen.size >= 6 -> shuffle(unseen)
+                unseen.isNotEmpty() -> {
+                    val unseenIds = unseen.mapTo(HashSet()) { it.id }
+                    val fill = notPrevious.filter { it.id !in unseenIds }
+                    shuffle(unseen) + shuffle(fill)
+                }
+                notPrevious.isNotEmpty() -> shuffle(notPrevious)
+                else -> shuffle(unique)
+            }
+
+            return if (picked.size > 1 && picked.map { it.id } == previousSongs.map { it.id }) {
+                picked.drop(1) + picked.take(1)
+            } else {
+                picked
+            }
+        }
+
         internal fun buildRecommendationQueue(
             selectedSong: Song,
             recommendations: List<Song>,

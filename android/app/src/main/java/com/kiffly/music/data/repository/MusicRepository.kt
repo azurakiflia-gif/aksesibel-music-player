@@ -102,6 +102,10 @@ class MusicRepository(
             }
         }
 
+        return fetchSeedRecommendations(forceNextSeed = forceNextSeed)
+    }
+
+    suspend fun fetchSeedRecommendations(forceNextSeed: Boolean = true): Result<YouTubeFeedPage> {
         if (forceNextSeed) {
             seedIndex = (seedIndex + 1) % recommendationSeeds.size
         }
