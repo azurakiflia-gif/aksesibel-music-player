@@ -128,8 +128,9 @@ fun KifflyNavHost(
     val showBottomBar = currentRoute in listOf(
         Screen.Home.route,
         Screen.Playlists.route,
-        Screen.LocalMusic.route,
+        Screen.History.route,
         Screen.Downloads.route,
+        Screen.LocalMusic.route,
         Screen.Settings.route
     )
 

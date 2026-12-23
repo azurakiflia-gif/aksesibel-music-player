@@ -89,7 +89,6 @@ fun HomeScreen(
     val youtubeAuthState by viewModel.youtubeAuthState.collectAsState()
     val isLoadingRecs by viewModel.isLoadingRecommendations.collectAsState()
     val isLoadingMoreRecs by viewModel.isLoadingMoreRecommendations.collectAsState()
-    val history by viewModel.history.collectAsState()
     val currentSong by viewModel.currentSong.collectAsState()
 
     val searchQuery by viewModel.searchQuery.collectAsState()
@@ -413,63 +412,6 @@ fun HomeScreen(
                 }
             }
         } else {
-            // Recently Played Section (if any)
-            if (history.isNotEmpty()) {
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Baru Saja Diputar",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary,
-                            modifier = Modifier.talkBackHeading(screenReaderEnabled)
-                        )
-                        Text(
-                            text = "Lihat Semua",
-                            fontSize = 13.sp,
-                            color = PrimaryPurple,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clickable { onNavigate(Screen.History.route) }
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                }
-
-                items(history.take(4)) { song ->
-                    SongItemRow(
-                        song = song,
-                        isCurrentPlaying = currentSong?.id == song.id,
-                        onClick = {
-                            val idx = history.indexOfFirst { it.id == song.id }
-                            if (idx >= 0) {
-                                viewModel.playQueue(history, idx)
-                            } else {
-                                viewModel.playSong(song)
-                            }
-                            if (!song.isDownloaded) {
-                                onNavigate(Screen.NowPlaying.route)
-                            }
-                        },
-                        onDownloadClick = { viewModel.openDownloadDialog(song) },
-                        onAddToPlaylistClick = { viewModel.openAddToPlaylistDialog(song) },
-                        onPlayNextClick = { viewModel.playbackManager.queueManager.addToNext(song) },
-                        onChannelClick = {
-                            viewModel.openChannel(song)
-                            onNavigate(Screen.Channel.route)
-                        }
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                }
-
-                item {
-                    Spacer(modifier = Modifier.height(20.dp))
-                }
-            }
-
             // Compact YouTube Login Banner when signed out
             if (!youtubeAuthState.isLoggedIn) {
                 item {

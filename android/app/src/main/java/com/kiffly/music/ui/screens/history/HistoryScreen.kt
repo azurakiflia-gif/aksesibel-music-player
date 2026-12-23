@@ -42,7 +42,8 @@ import com.kiffly.music.ui.viewmodel.MusicViewModel
 fun HistoryScreen(
     viewModel: MusicViewModel,
     onBack: () -> Unit,
-    onNavigate: (String) -> Unit
+    onNavigate: (String) -> Unit,
+    showBackButton: Boolean = false
 ) {
     val history by viewModel.history.collectAsState()
     val currentSong by viewModel.currentSong.collectAsState()
@@ -62,14 +63,16 @@ fun HistoryScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Kembali",
-                        tint = TextPrimary
-                    )
+                if (showBackButton) {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Kembali",
+                            tint = TextPrimary
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
                 }
-                Spacer(modifier = Modifier.width(8.dp))
                 Column {
                     Text(
                         text = "Riwayat Pemutaran",
