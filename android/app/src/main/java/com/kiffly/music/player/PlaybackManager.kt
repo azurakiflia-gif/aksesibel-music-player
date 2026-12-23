@@ -392,8 +392,12 @@ class PlaybackManager(
     }
 
     fun getOrCreatePlayerView(ctx: Context): YouTubePlayerView {
-        if (persistentPlayerView == null) {
-            persistentPlayerView = YouTubePlayerView(ctx).apply {
+        val existing = persistentPlayerView
+        if (existing != null) {
+            (existing.parent as? android.view.ViewGroup)?.removeView(existing)
+            return existing
+        }
+        persistentPlayerView = YouTubePlayerView(ctx).apply {
                 enableAutomaticInitialization = false
                 enableBackgroundPlayback(true)
                 val options = IFramePlayerOptions.Builder()
@@ -480,7 +484,6 @@ class PlaybackManager(
                     }
                 }, options)
             }
-        }
         return persistentPlayerView!!
     }
 

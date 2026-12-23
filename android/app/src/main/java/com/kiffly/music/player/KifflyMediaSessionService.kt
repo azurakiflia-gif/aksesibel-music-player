@@ -6,11 +6,13 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.view.KeyEvent
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
@@ -217,12 +219,7 @@ class KifflyMediaSessionService : MediaSessionService() {
 
         if (playbackManager != null && queueManager != null) {
             val forwardingPlayer = SessionForwardingPlayer(playbackManager, queueManager)
-            val sessionActivity = PendingIntent.getActivity(
-                this,
-                0,
-                Intent(this, MainActivity::class.java),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            )
+            val sessionActivity = createOpenAppPendingIntent()
 
             val callback = object : MediaSession.Callback {
                 override fun onMediaButtonEvent(
@@ -283,7 +280,10 @@ class KifflyMediaSessionService : MediaSessionService() {
                         forwardingPlayer.notifySessionStateChanged()
                         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                         if (queueManager.currentSong.value != null) {
-                            nm?.notify(NOTIFICATION_ID, buildNotification())
+                            try {
+                                nm?.notify(NOTIFICATION_ID, buildNotification())
+                            } catch (_: Exception) {
+                            }
                         }
                     }
             }
@@ -298,16 +298,40 @@ class KifflyMediaSessionService : MediaSessionService() {
                 stopSelf()
                 return START_NOT_STICKY
             }
-            ACTION_UPDATE_NOTIFICATION, ACTION_START_FOREGROUND -> {
-                acquireWakeLock()
-                startForeground(NOTIFICATION_ID, buildNotification())
-            }
             else -> {
                 acquireWakeLock()
-                startForeground(NOTIFICATION_ID, buildNotification())
+                startForegroundSafely()
             }
         }
         return super.onStartCommand(intent, flags, startId)
+    }
+
+    private fun startForegroundSafely() {
+        try {
+            val fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            } else {
+                0
+            }
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), fgType)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun createOpenAppPendingIntent(): PendingIntent {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            action = Intent.ACTION_MAIN
+            addCategory(Intent.CATEGORY_LAUNCHER)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        return PendingIntent.getActivity(
+            this,
+            0,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
     }
 
     private fun acquireWakeLock() {
@@ -332,12 +356,7 @@ class KifflyMediaSessionService : MediaSessionService() {
         val app = application as? KifflyMusicApp
         val song = app?.queueManager?.currentSong?.value
 
-        val openAppIntent = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
+        val openAppIntent = createOpenAppPendingIntent()
 
         val title = song?.title ?: "Aksesibel Music Player"
         val artist = song?.artist ?: "Sedang memutar musik di latar belakang"
