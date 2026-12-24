@@ -61,16 +61,164 @@ class YouTubeAudioCacheManager(private val context: Context) {
         private const val MAX_CACHE_BYTES = 150L * 1024L * 1024L // 150 MB LRU limit
         private const val VISIONOS_UA =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+        private const val ANDROID_VR_UA =
+            "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+        private const val IOS_UA =
+            "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+        private const val ANDROID_UA =
+            "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip"
         private const val WATCH_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         private val VISITOR_PATTERN = Pattern.compile("\"visitorData\":\"([^\"]+)\"")
+
+        internal fun defaultClientProfiles(): List<InnertubeClientProfile> = listOf(
+            InnertubeClientProfile(
+                name = "VISIONOS",
+                clientId = "101",
+                clientVersion = "1.02",
+                userAgent = VISIONOS_UA,
+                deviceMake = "Apple",
+                deviceModel = "RealityDevice17,1",
+                osName = "visionOS",
+                osVersion = "26.5.23O471"
+            ),
+            InnertubeClientProfile(
+                name = "ANDROID_VR",
+                clientId = "28",
+                clientVersion = "1.60.19",
+                userAgent = ANDROID_VR_UA,
+                deviceMake = "Oculus",
+                deviceModel = "Quest 3",
+                osName = "Android",
+                osVersion = "12L",
+                androidSdkVersion = 32
+            ),
+            InnertubeClientProfile(
+                name = "IOS",
+                clientId = "5",
+                clientVersion = "20.10.4",
+                userAgent = IOS_UA,
+                deviceMake = "Apple",
+                deviceModel = "iPhone16,2",
+                osName = "iPhone",
+                osVersion = "18.3.2.22D82"
+            ),
+            InnertubeClientProfile(
+                name = "ANDROID",
+                clientId = "3",
+                clientVersion = "20.10.38",
+                userAgent = ANDROID_UA,
+                osName = "Android",
+                osVersion = "14",
+                androidSdkVersion = 34
+            )
+        )
+
+        internal fun buildRangeUrl(baseUrl: String, start: Long, end: Long): String {
+            val separator = if (baseUrl.contains("?")) "&" else "?"
+            return "$baseUrl${separator}range=$start-$end"
+        }
+
+        internal fun isProbeHttpSuccess(httpCode: Int, bytesRead: Int): Boolean {
+            return (httpCode == 200 || httpCode == 206) && bytesRead > 0
+        }
+
+        internal fun parseResolvedStreamsFromPlayerJson(
+            body: String,
+            userAgent: String,
+            clientName: String
+        ): ResolvedStreams? {
+            @Suppress("DEPRECATION")
+            val root = JsonParser().parse(body).asJsonObject
+            val status = root.getAsJsonObject("playabilityStatus")?.get("status")?.asString
+            if (status != "OK") {
+                return null
+            }
+
+            val streamingData = root.getAsJsonObject("streamingData") ?: return null
+            val adaptiveFormats = streamingData.getAsJsonArray("adaptiveFormats")
+            val progressiveFormats = streamingData.getAsJsonArray("formats")
+
+            var best140: StreamTarget? = null
+            var best139: StreamTarget? = null
+            var best251: StreamTarget? = null
+            var fallbackAudio: StreamTarget? = null
+            val mp4Videos = mutableListOf<StreamTarget>()
+
+            if (adaptiveFormats != null) {
+                for (i in 0 until adaptiveFormats.size()) {
+                    val f = adaptiveFormats.get(i)?.asJsonObject ?: continue
+                    val mime = f.get("mimeType")?.asString ?: continue
+                    val streamUrl = f.get("url")?.asString ?: continue
+                    val itag = f.get("itag")?.asInt ?: 0
+                    val len = f.get("contentLength")?.asString?.toLongOrNull() ?: 0L
+
+                    if (mime.startsWith("audio/")) {
+                        val ext = if (mime.contains("webm")) "webm" else "m4a"
+                        val candidate = StreamTarget(streamUrl, len, ext, userAgent = userAgent, clientName = clientName)
+                        when (itag) {
+                            140 -> best140 = candidate
+                            139 -> best139 = candidate
+                            251 -> best251 = candidate
+                            else -> if (fallbackAudio == null) fallbackAudio = candidate
+                        }
+                    } else if (mime.startsWith("video/mp4") && mime.contains("avc1")) {
+                        val height = f.get("height")?.asInt ?: 0
+                        if (height >= 144) {
+                            mp4Videos.add(StreamTarget(streamUrl, len, "mp4", height, userAgent = userAgent, clientName = clientName))
+                        }
+                    }
+                }
+            }
+
+            if (progressiveFormats != null && best140 == null && best251 == null && fallbackAudio == null && best139 == null) {
+                for (i in 0 until progressiveFormats.size()) {
+                    val f = progressiveFormats.get(i)?.asJsonObject ?: continue
+                    val streamUrl = f.get("url")?.asString ?: continue
+                    val mime = f.get("mimeType")?.asString ?: continue
+                    if (mime.startsWith("video/mp4")) {
+                        val len = f.get("contentLength")?.asString?.toLongOrNull() ?: 0L
+                        val height = f.get("height")?.asInt ?: 360
+                        val candidate = StreamTarget(streamUrl, len, "mp4", height, userAgent = userAgent, clientName = clientName)
+                        if (fallbackAudio == null) fallbackAudio = candidate
+                        if (mp4Videos.none { it.height == height }) mp4Videos.add(candidate)
+                    }
+                }
+            }
+
+            val high = best140 ?: best251 ?: fallbackAudio ?: best139
+            val studioCache = best251 ?: best140 ?: fallbackAudio ?: best139
+            val low = best139 ?: best140 ?: fallbackAudio
+            if (high == null && studioCache == null && low == null) return null
+
+            return ResolvedStreams(
+                audioHigh = high,
+                audioStudioCache = studioCache,
+                audioLow = low,
+                videoTracks = mp4Videos
+            )
+        }
     }
+
+    internal data class InnertubeClientProfile(
+        val name: String,
+        val clientId: String,
+        val clientVersion: String,
+        val userAgent: String,
+        val deviceMake: String? = null,
+        val deviceModel: String? = null,
+        val osName: String? = null,
+        val osVersion: String? = null,
+        val androidSdkVersion: Int? = null
+    )
 
     data class StreamTarget(
         val url: String,
         val contentLength: Long,
         val ext: String,
-        val height: Int = 0
+        val height: Int = 0,
+        val userAgent: String = VISIONOS_UA,
+        val clientName: String = "VISIONOS"
     )
 
     data class ResolvedStreams(
@@ -389,11 +537,19 @@ class YouTubeAudioCacheManager(private val context: Context) {
         tmpFile: File,
         onProgress: (downloadedBytes: Long, totalBytes: Long, speedBps: Long) -> Unit
     ): Boolean {
-        return if (target.contentLength > 0L) {
-            downloadParallelRanges(target.url, target.contentLength, tmpFile, onProgress)
-        } else {
-            downloadSequential(target.url, tmpFile, onProgress)
+        if (target.contentLength > 0L) {
+            val parallelOk = downloadParallelRanges(
+                baseUrl = target.url,
+                totalBytes = target.contentLength,
+                userAgent = target.userAgent,
+                tmpFile = tmpFile,
+                onProgress = onProgress
+            )
+            if (parallelOk) return true
+            Log.w(TAG, "Parallel range download failed for ${target.clientName}, falling back to sequential")
+            if (tmpFile.exists()) tmpFile.delete()
         }
+        return downloadSequential(target.url, target.userAgent, tmpFile, onProgress)
     }
 
     private suspend fun ensureVisitorData(videoId: String, forceRefresh: Boolean): String? {
@@ -426,96 +582,112 @@ class YouTubeAudioCacheManager(private val context: Context) {
         }
     }
 
-    private suspend fun resolveStreams(videoId: String, forceRefreshVisitor: Boolean): ResolvedStreams? {
-        val vd = ensureVisitorData(videoId, forceRefreshVisitor) ?: return null
+    private fun probeStreamUrl(target: StreamTarget): Boolean {
+        // 1. Probe with HTTP Range header (matches standard players)
         try {
-            val clientObj = JsonObject().apply {
-                addProperty("clientName", "VISIONOS")
-                addProperty("clientVersion", "1.02")
-                addProperty("deviceMake", "Apple")
-                addProperty("deviceModel", "RealityDevice17,1")
-                addProperty("osName", "visionOS")
-                addProperty("osVersion", "26.5.23O471")
-                addProperty("hl", "en")
-                addProperty("visitorData", vd)
-            }
-            val contextObj = JsonObject().apply { add("client", clientObj) }
-            val payload = JsonObject().apply {
-                add("context", contextObj)
-                addProperty("videoId", videoId)
-                addProperty("contentCheckOk", true)
-                addProperty("racyCheckOk", true)
-            }
-
             val req = Request.Builder()
-                .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
-                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-                .header("User-Agent", VISIONOS_UA)
-                .header("X-YouTube-Client-Name", "101")
-                .header("X-YouTube-Client-Version", "1.02")
-                .header("X-Goog-Visitor-Id", vd)
+                .url(target.url)
+                .header("User-Agent", target.userAgent)
+                .header("Range", "bytes=0-63")
                 .build()
-
             client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                val body = resp.body?.string() ?: return null
-                @Suppress("DEPRECATION")
-                val root = JsonParser().parse(body).asJsonObject
-                val status = root.getAsJsonObject("playabilityStatus")?.get("status")?.asString
-                if (status != "OK") {
-                    Log.w(TAG, "VISIONOS status for $videoId: $status")
-                    return null
-                }
-
-                val formats = root.getAsJsonObject("streamingData")
-                    ?.getAsJsonArray("adaptiveFormats") ?: return null
-
-                var best140: StreamTarget? = null
-                var best139: StreamTarget? = null
-                var best251: StreamTarget? = null
-                var fallbackAudio: StreamTarget? = null
-                val mp4Videos = mutableListOf<StreamTarget>()
-
-                for (i in 0 until formats.size()) {
-                    val f = formats.get(i)?.asJsonObject ?: continue
-                    val mime = f.get("mimeType")?.asString ?: continue
-                    val streamUrl = f.get("url")?.asString ?: continue
-                    val itag = f.get("itag")?.asInt ?: 0
-                    val len = f.get("contentLength")?.asString?.toLongOrNull() ?: 0L
-
-                    if (mime.startsWith("audio/")) {
-                        val ext = if (mime.contains("webm")) "webm" else "m4a"
-                        val candidate = StreamTarget(streamUrl, len, ext)
-                        when (itag) {
-                            140 -> best140 = candidate
-                            139 -> best139 = candidate
-                            251 -> best251 = candidate
-                            else -> if (fallbackAudio == null) fallbackAudio = candidate
-                        }
-                    } else if (mime.startsWith("video/mp4") && mime.contains("avc1")) {
-                        val height = f.get("height")?.asInt ?: 0
-                        if (height >= 144) {
-                            mp4Videos.add(StreamTarget(streamUrl, len, "mp4", height))
-                        }
-                    }
-                }
-
-                val high = best140 ?: best251 ?: fallbackAudio ?: best139
-                val studioCache = best251 ?: best140 ?: fallbackAudio ?: best139
-                val low = best139 ?: best140 ?: fallbackAudio
-                return ResolvedStreams(audioHigh = high, audioStudioCache = studioCache, audioLow = low, videoTracks = mp4Videos)
+                val code = resp.code
+                val bytesRead = if (code == 200 || code == 206) {
+                    val buf = ByteArray(16)
+                    resp.body?.byteStream()?.read(buf) ?: 0
+                } else 0
+                if (isProbeHttpSuccess(code, bytesRead)) return true
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "resolveStreams error for $videoId: ${e.message}")
-            return null
+        } catch (_: Exception) {
         }
+
+        // 2. Probe with query &range=0-63
+        return try {
+            val req = Request.Builder()
+                .url(buildRangeUrl(target.url, 0L, 63L))
+                .header("User-Agent", target.userAgent)
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val code = resp.code
+                val bytesRead = if (code == 200 || code == 206) {
+                    val buf = ByteArray(16)
+                    resp.body?.byteStream()?.read(buf) ?: 0
+                } else 0
+                isProbeHttpSuccess(code, bytesRead)
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private suspend fun resolveStreams(videoId: String, forceRefreshVisitor: Boolean): ResolvedStreams? {
+        val vd = ensureVisitorData(videoId, forceRefreshVisitor)
+
+        for (profile in defaultClientProfiles()) {
+            try {
+                val clientObj = JsonObject().apply {
+                    addProperty("clientName", profile.name)
+                    addProperty("clientVersion", profile.clientVersion)
+                    addProperty("hl", "en")
+                    profile.deviceMake?.let { addProperty("deviceMake", it) }
+                    profile.deviceModel?.let { addProperty("deviceModel", it) }
+                    profile.osName?.let { addProperty("osName", it) }
+                    profile.osVersion?.let { addProperty("osVersion", it) }
+                    profile.androidSdkVersion?.let { addProperty("androidSdkVersion", it) }
+                    if (!vd.isNullOrBlank()) addProperty("visitorData", vd)
+                }
+                val contextObj = JsonObject().apply { add("client", clientObj) }
+                val payload = JsonObject().apply {
+                    add("context", contextObj)
+                    addProperty("videoId", videoId)
+                    addProperty("contentCheckOk", true)
+                    addProperty("racyCheckOk", true)
+                }
+
+                val reqBuilder = Request.Builder()
+                    .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+                    .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .header("User-Agent", profile.userAgent)
+                    .header("X-YouTube-Client-Name", profile.clientId)
+                    .header("X-YouTube-Client-Version", profile.clientVersion)
+                if (!vd.isNullOrBlank()) {
+                    reqBuilder.header("X-Goog-Visitor-Id", vd)
+                }
+
+                val candidate = client.newCall(reqBuilder.build()).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        Log.w(TAG, "${profile.name} HTTP ${resp.code} for $videoId")
+                        return@use null
+                    }
+                    val body = resp.body?.string() ?: return@use null
+                    parseResolvedStreamsFromPlayerJson(
+                        body = body,
+                        userAgent = profile.userAgent,
+                        clientName = profile.name
+                    )
+                } ?: continue
+
+                val probeTarget = candidate.audioStudioCache ?: candidate.audioHigh ?: candidate.audioLow ?: continue
+                if (probeStreamUrl(probeTarget)) {
+                    Log.d(TAG, "Resolved working stream for $videoId via ${profile.name}")
+                    return candidate
+                } else {
+                    Log.w(TAG, "${profile.name} returned 403/unusable URL for $videoId, trying next client")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "resolveStreams(${profile.name}) error for $videoId: ${e.message}")
+            }
+        }
+
+        return null
     }
 
     private suspend fun downloadParallelRanges(
         baseUrl: String,
         totalBytes: Long,
+        userAgent: String,
         tmpFile: File,
         onProgress: (downloadedBytes: Long, totalBytes: Long, speedBps: Long) -> Unit
     ): Boolean = coroutineScope {
@@ -539,7 +711,7 @@ class YouTubeAudioCacheManager(private val context: Context) {
                 async(Dispatchers.IO) {
                     semaphore.withPermit {
                         ensureActive()
-                        val bytes = fetchRangeChunkWithRetry(baseUrl, rangeStart, rangeEnd)
+                        val bytes = fetchRangeChunkWithRetry(baseUrl, rangeStart, rangeEnd, userAgent)
                             ?: return@withPermit false
                         fileMutex.withLock {
                             raf.seek(rangeStart)
@@ -560,15 +732,14 @@ class YouTubeAudioCacheManager(private val context: Context) {
         }
     }
 
-    private fun fetchRangeChunkWithRetry(baseUrl: String, start: Long, end: Long): ByteArray? {
-        val separator = if (baseUrl.contains("?")) "&" else "?"
-        val chunkUrl = "$baseUrl${separator}range=$start-$end"
+    private fun fetchRangeChunkWithRetry(baseUrl: String, start: Long, end: Long, userAgent: String): ByteArray? {
+        val chunkUrl = buildRangeUrl(baseUrl, start, end)
 
         repeat(2) {
             try {
                 val req = Request.Builder()
                     .url(chunkUrl)
-                    .header("User-Agent", VISIONOS_UA)
+                    .header("User-Agent", userAgent)
                     .build()
                 client.newCall(req).execute().use { resp ->
                     if (resp.isSuccessful) {
@@ -582,17 +753,35 @@ class YouTubeAudioCacheManager(private val context: Context) {
                 // retry once
             }
         }
-        return null
+
+        // Fallback: HTTP Range header instead of ?range= query parameter
+        return try {
+            val req = Request.Builder()
+                .url(baseUrl)
+                .header("User-Agent", userAgent)
+                .header("Range", "bytes=$start-$end")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val data = resp.body?.bytes()
+                    if (data != null && data.isNotEmpty()) return data
+                }
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun downloadSequential(
         streamUrl: String,
+        userAgent: String,
         tmpFile: File,
         onProgress: (downloadedBytes: Long, totalBytes: Long, speedBps: Long) -> Unit
     ): Boolean {
         val req = Request.Builder()
             .url(streamUrl)
-            .header("User-Agent", VISIONOS_UA)
+            .header("User-Agent", userAgent)
             .build()
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return false
