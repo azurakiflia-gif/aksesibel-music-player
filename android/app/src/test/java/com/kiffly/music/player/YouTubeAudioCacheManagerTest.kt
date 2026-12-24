@@ -84,4 +84,59 @@ class YouTubeAudioCacheManagerTest {
         assertNotNull(parsed)
         assertEquals("https://cdn/prog18", parsed!!.audioHigh?.url)
     }
+
+    @Test
+    fun normalizeBackendBaseUrl_validatesSchemeAndTrailingSlash() {
+        assertEquals("http://192.168.1.10:8000/", YouTubeAudioCacheManager.normalizeBackendBaseUrl("http://192.168.1.10:8000"))
+        assertEquals("https://api.example.com/", YouTubeAudioCacheManager.normalizeBackendBaseUrl("  https://api.example.com/  "))
+        assertNull(YouTubeAudioCacheManager.normalizeBackendBaseUrl(""))
+        assertNull(YouTubeAudioCacheManager.normalizeBackendBaseUrl("   "))
+        assertNull(YouTubeAudioCacheManager.normalizeBackendBaseUrl("192.168.1.10:8000"))
+    }
+
+    @Test
+    fun parseBackendStreamUrl_extractsValidHttpUrl() {
+        val okJson = """{ "success": true, "data": { "streamUrl": "https://cdn.example.com/audio.m4a" } }"""
+        assertEquals("https://cdn.example.com/audio.m4a", YouTubeAudioCacheManager.parseBackendStreamUrl(okJson))
+
+        val missingJson = """{ "success": true, "data": {} }"""
+        assertNull(YouTubeAudioCacheManager.parseBackendStreamUrl(missingJson))
+        assertNull(YouTubeAudioCacheManager.parseBackendStreamUrl("not-json"))
+    }
+
+    @Test
+    fun parseBackendTaskStatus_parsesCompletedAndFailedTasks() {
+        val completedJson = """
+            {
+              "success": true,
+              "task": {
+                "taskId": "abc12345",
+                "status": "COMPLETED",
+                "result": {
+                  "filename": "abc12345_Lagu Enak.mp3",
+                  "format": "mp3",
+                  "filesize": 4567890
+                }
+              }
+            }
+        """.trimIndent()
+        val completed = YouTubeAudioCacheManager.parseBackendTaskStatus(completedJson)
+        assertNotNull(completed)
+        assertEquals("COMPLETED", completed!!.status)
+        assertEquals("abc12345_Lagu Enak.mp3", completed.filename)
+        assertEquals("mp3", completed.format)
+        assertEquals(4567890L, completed.filesize)
+
+        val failedJson = """{ "success": true, "task": { "status": "FAILED", "errorMessage": "HTTP 403" } }"""
+        val failed = YouTubeAudioCacheManager.parseBackendTaskStatus(failedJson)
+        assertNotNull(failed)
+        assertEquals("FAILED", failed!!.status)
+        assertEquals("HTTP 403", failed.errorMessage)
+        assertNull(failed.filename)
+    }
+
+    @Test
+    fun encodeBackendFilename_encodesSpacesWithPercent20() {
+        assertEquals("abc_Lagu%20Enak%20%28Live%29.mp3", YouTubeAudioCacheManager.encodeBackendFilename("abc_Lagu Enak (Live).mp3"))
+    }
 }

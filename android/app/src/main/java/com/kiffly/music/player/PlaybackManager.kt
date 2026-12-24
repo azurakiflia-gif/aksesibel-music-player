@@ -63,7 +63,7 @@ class PlaybackManager(
     val queueManager: QueueManager
 ) {
     private val scope = CoroutineScope(Dispatchers.Main + Job())
-    val audioCacheManager = YouTubeAudioCacheManager(context)
+    val audioCacheManager = YouTubeAudioCacheManager(context) { apiClient.baseUrl }
     val audioEffectsManager = AudioEffectsManager(context)
     val musicPitchProcessor = MusicPitchAudioProcessor()
 
