@@ -36,7 +36,7 @@ class AiSeparatorManager(
     private val apiClient: ApiClient
 ) {
     private val stemsCacheDir = File(context.cacheDir, "ai_stems").apply { mkdirs() }
-    private val youtubeCache = YouTubeAudioCacheManager(context) { apiClient.baseUrl }
+    private val youtubeCache = YouTubeAudioCacheManager(context)
     private val downloadHttp = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(180, TimeUnit.SECONDS)

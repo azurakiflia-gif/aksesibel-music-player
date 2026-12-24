@@ -35,7 +35,7 @@ class DownloadRepository(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val songDao = database.songDao()
-    private val directDownloader = YouTubeAudioCacheManager(context) { apiClient.baseUrl }
+    private val directDownloader = YouTubeAudioCacheManager(context)
     val aiSeparatorManager = AiSeparatorManager(context, apiClient)
     private val runningJobs = ConcurrentHashMap<String, Job>()
 

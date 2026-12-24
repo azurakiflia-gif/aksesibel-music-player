@@ -44,7 +44,12 @@ class YtDlpService:
         ydl_opts = {
             "quiet": True,
             "no_warnings": True,
-            "skip_download": True
+            "skip_download": True,
+            "extractor_args": {
+                "youtube": {
+                    "player_client": ["android", "web", "mweb"]
+                }
+            }
         }
         with YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=False)
@@ -161,7 +166,12 @@ class YtDlpService:
             "fragment_retries": 10,
             "file_access_retries": 5,
             "socket_timeout": 30,
-            "extractor_retries": 5
+            "extractor_retries": 5,
+            "extractor_args": {
+                "youtube": {
+                    "player_client": ["android", "web", "mweb"]
+                }
+            }
         }
 
         if media_type == "audio":

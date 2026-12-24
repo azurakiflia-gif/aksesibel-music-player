@@ -13,7 +13,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -28,7 +27,6 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
-import java.net.URLEncoder
 import java.nio.ByteBuffer
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -40,34 +38,33 @@ import java.util.regex.Pattern
  * so both background streaming cache and user-triggered downloads run directly on Android
  * without requiring an external PC server.
  */
-class YouTubeAudioCacheManager(
-    private val context: Context,
-    private val backendBaseUrlProvider: (() -> String)? = null
-) {
+class YouTubeAudioCacheManager(private val context: Context) {
 
     private val cacheDir = File(context.cacheDir, "yt_audio_cache").apply {
         if (!exists()) mkdirs()
     }
 
     private val client = OkHttpClient.Builder()
-        .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(12, 5, TimeUnit.MINUTES))
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
         .build()
 
-    private val backendClient = OkHttpClient.Builder()
+    private val probeClient = client.newBuilder()
         .connectTimeout(3, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
         .build()
 
     @Volatile
     private var cachedVisitorData: String? = null
+    @Volatile
+    private var lastWorkingClientName: String? = null
     private val visitorMutex = Mutex()
 
     companion object {
         private const val TAG = "YTAudioCache"
-        private const val CHUNK_SIZE = 524_288L // 512 KB per parallel chunk
-        private const val MAX_CONCURRENT_CHUNKS = 4
+        private const val CHUNK_SIZE = 1_048_576L // 1 MB per parallel chunk for fewer round-trips
+        private const val MAX_CONCURRENT_CHUNKS = 6
         private const val MAX_CACHE_BYTES = 150L * 1024L * 1024L // 150 MB LRU limit
         private const val VISIONOS_UA =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
@@ -123,6 +120,13 @@ class YouTubeAudioCacheManager(
                 androidSdkVersion = 34
             )
         )
+
+        internal fun orderClientProfiles(lastWorkingClientName: String?): List<InnertubeClientProfile> {
+            val defaults = defaultClientProfiles()
+            if (lastWorkingClientName.isNullOrBlank()) return defaults
+            val preferred = defaults.firstOrNull { it.name == lastWorkingClientName } ?: return defaults
+            return listOf(preferred) + defaults.filterNot { it.name == lastWorkingClientName }
+        }
 
         internal fun buildRangeUrl(baseUrl: String, start: Long, end: Long): String {
             val separator = if (baseUrl.contains("?")) "&" else "?"
@@ -208,57 +212,7 @@ class YouTubeAudioCacheManager(
                 videoTracks = mp4Videos
             )
         }
-
-        internal fun normalizeBackendBaseUrl(raw: String?): String? {
-            val trimmed = raw?.trim().orEmpty()
-            if (trimmed.isEmpty()) return null
-            if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) return null
-            return if (trimmed.endsWith("/")) trimmed else "$trimmed/"
-        }
-
-        internal fun parseBackendStreamUrl(body: String): String? {
-            return runCatching {
-                @Suppress("DEPRECATION")
-                val root = JsonParser().parse(body).asJsonObject
-                val data = root.getAsJsonObject("data") ?: return null
-                val url = data.get("streamUrl")?.takeIf { !it.isJsonNull }?.asString?.trim()
-                url?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
-            }.getOrNull()
-        }
-
-        internal fun parseBackendTaskStatus(body: String): BackendTaskSnapshot? {
-            return runCatching {
-                @Suppress("DEPRECATION")
-                val root = JsonParser().parse(body).asJsonObject
-                val task = root.getAsJsonObject("task") ?: root
-                val status = task.get("status")?.takeIf { !it.isJsonNull }?.asString?.uppercase() ?: return null
-                val result = task.getAsJsonObject("result")
-                val filename = result?.get("filename")?.takeIf { !it.isJsonNull }?.asString?.trim()?.takeIf { it.isNotEmpty() }
-                val format = result?.get("format")?.takeIf { !it.isJsonNull }?.asString?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
-                val filesize = result?.get("filesize")?.takeIf { !it.isJsonNull }?.asLong ?: 0L
-                val errorMessage = task.get("errorMessage")?.takeIf { !it.isJsonNull }?.asString
-                BackendTaskSnapshot(
-                    status = status,
-                    filename = filename,
-                    format = format,
-                    filesize = filesize,
-                    errorMessage = errorMessage
-                )
-            }.getOrNull()
-        }
-
-        internal fun encodeBackendFilename(filename: String): String {
-            return URLEncoder.encode(filename, "UTF-8").replace("+", "%20")
-        }
     }
-
-    internal data class BackendTaskSnapshot(
-        val status: String,
-        val filename: String? = null,
-        val format: String? = null,
-        val filesize: Long = 0L,
-        val errorMessage: String? = null
-    )
 
     internal data class InnertubeClientProfile(
         val name: String,
@@ -303,73 +257,51 @@ class YouTubeAudioCacheManager(
             webm.setLastModified(System.currentTimeMillis())
             return webm
         }
-        val mp3 = File(cacheDir, "$videoId.mp3")
-        if (mp3.exists() && mp3.length() > 16_384L) {
-            mp3.setLastModified(System.currentTimeMillis())
-            return mp3
-        }
         return null
     }
 
     /**
      * Extracts audio stream URL and downloads it in parallel chunks into cacheDir.
-     * Falls back automatically to the optional PC yt-dlp backend if YouTube blocks direct on-device download.
      */
     suspend fun getOrDownloadCache(videoId: String): File? = withContext(Dispatchers.IO) {
         getCachedFile(videoId)?.let { return@withContext it }
         if (videoId.isBlank() || videoId.startsWith("local_")) return@withContext null
 
+        val resolved = resolveStreams(videoId, forceRefreshVisitor = false)
+            ?: resolveStreams(videoId, forceRefreshVisitor = true)
+            ?: return@withContext null
+
+        val streamInfo = resolved.audioStudioCache ?: resolved.audioHigh ?: resolved.audioLow ?: return@withContext null
+
         if (!cacheDir.exists()) {
             cacheDir.mkdirs()
         }
+        val targetFile = File(cacheDir, "$videoId.${streamInfo.ext}")
+        val tmpFile = File(cacheDir, "$videoId.${streamInfo.ext}.tmp")
+        if (tmpFile.exists()) tmpFile.delete()
 
-        val resolved = resolveStreams(videoId, forceRefreshVisitor = false)
-            ?: resolveStreams(videoId, forceRefreshVisitor = true)
-
-        val streamInfo = resolved?.audioStudioCache ?: resolved?.audioHigh ?: resolved?.audioLow
-        if (streamInfo != null) {
-            val targetFile = File(cacheDir, "$videoId.${streamInfo.ext}")
-            val tmpFile = File(cacheDir, "$videoId.${streamInfo.ext}.tmp")
-            if (tmpFile.exists()) tmpFile.delete()
-
-            try {
-                val success = downloadTargetToFile(streamInfo, tmpFile) { _, _, _ -> }
-                if (success && tmpFile.exists() && tmpFile.length() > 16_384L) {
-                    if (targetFile.exists()) targetFile.delete()
-                    if (tmpFile.renameTo(targetFile)) {
-                        enforceCacheLimit()
-                        return@withContext targetFile
-                    }
+        try {
+            val success = downloadTargetToFile(streamInfo, tmpFile) { _, _, _ -> }
+            if (success && tmpFile.exists() && tmpFile.length() > 16_384L) {
+                if (targetFile.exists()) targetFile.delete()
+                if (tmpFile.renameTo(targetFile)) {
+                    enforceCacheLimit()
+                    return@withContext targetFile
                 }
-            } catch (e: CancellationException) {
-                tmpFile.delete()
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Cache download failed for $videoId: ${e.message}")
-            } finally {
-                tmpFile.delete()
             }
+        } catch (e: CancellationException) {
+            tmpFile.delete()
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Cache download failed for $videoId: ${e.message}")
         }
 
-        // Fallback: use PC yt-dlp backend server if configured & reachable
-        val backendCacheFile = File(cacheDir, "$videoId.mp3")
-        val backendOk = downloadAudioViaBackend(
-            videoId = videoId,
-            preferDataSaver = false,
-            outputFile = backendCacheFile,
-            onProgress = { _, _, _ -> }
-        )
-        if (backendOk && backendCacheFile.exists() && backendCacheFile.length() > 16_384L) {
-            enforceCacheLimit()
-            return@withContext backendCacheFile
-        }
-        backendCacheFile.delete()
+        tmpFile.delete()
         null
     }
 
     /**
      * Downloads an audio file directly on-device to outputFile with real-time progress.
-     * Falls back automatically to the optional PC yt-dlp backend if direct download is blocked.
      */
     suspend fun downloadDirectAudio(
         videoId: String,
@@ -377,10 +309,10 @@ class YouTubeAudioCacheManager(
         outputFile: File,
         onProgress: (downloadedBytes: Long, totalBytes: Long, speedBps: Long) -> Unit
     ): Boolean = withContext(Dispatchers.IO) {
-        // Fast path: if high quality audio is already cached in memory/disk, copy directly
+        // Fast path: if high quality M4A is already cached in memory/disk, copy directly
         if (!preferDataSaver) {
             val cached = getCachedFile(videoId)
-            if (cached != null && (cached.name.endsWith(".m4a") || cached.name.endsWith(".mp3"))) {
+            if (cached != null && cached.name.endsWith(".m4a")) {
                 cached.copyTo(outputFile, overwrite = true)
                 val len = outputFile.length()
                 onProgress(len, len, len)
@@ -390,40 +322,31 @@ class YouTubeAudioCacheManager(
 
         val resolved = resolveStreams(videoId, forceRefreshVisitor = false)
             ?: resolveStreams(videoId, forceRefreshVisitor = true)
+            ?: return@withContext false
 
         val target = if (preferDataSaver) {
-            resolved?.audioLow ?: resolved?.audioHigh
+            resolved.audioLow ?: resolved.audioHigh
         } else {
-            resolved?.audioHigh ?: resolved?.audioLow
-        }
+            resolved.audioHigh ?: resolved.audioLow
+        } ?: return@withContext false
 
-        if (target != null) {
-            val tmpFile = File(outputFile.parentFile, "${outputFile.name}.part")
-            if (tmpFile.exists()) tmpFile.delete()
+        val tmpFile = File(outputFile.parentFile, "${outputFile.name}.part")
+        if (tmpFile.exists()) tmpFile.delete()
 
-            try {
-                val ok = downloadTargetToFile(target, tmpFile, onProgress)
-                if (ok && tmpFile.exists() && tmpFile.length() > 16_384L) {
-                    if (outputFile.exists()) outputFile.delete()
-                    if (tmpFile.renameTo(outputFile)) return@withContext true
-                }
-            } catch (e: CancellationException) {
-                tmpFile.delete()
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Direct audio download failed: ${e.message}")
-            } finally {
-                tmpFile.delete()
+        try {
+            val ok = downloadTargetToFile(target, tmpFile, onProgress)
+            if (ok && tmpFile.exists() && tmpFile.length() > 16_384L) {
+                if (outputFile.exists()) outputFile.delete()
+                return@withContext tmpFile.renameTo(outputFile)
             }
+        } catch (e: CancellationException) {
+            tmpFile.delete()
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Direct audio download failed: ${e.message}")
         }
-
-        // Fallback: use PC yt-dlp backend server if configured & reachable
-        downloadAudioViaBackend(
-            videoId = videoId,
-            preferDataSaver = preferDataSaver,
-            outputFile = outputFile,
-            onProgress = onProgress
-        )
+        tmpFile.delete()
+        false
     }
 
     /**
@@ -681,7 +604,7 @@ class YouTubeAudioCacheManager(
                 .header("User-Agent", target.userAgent)
                 .header("Range", "bytes=0-63")
                 .build()
-            client.newCall(req).execute().use { resp ->
+            probeClient.newCall(req).execute().use { resp ->
                 val code = resp.code
                 val bytesRead = if (code == 200 || code == 206) {
                     val buf = ByteArray(16)
@@ -698,7 +621,7 @@ class YouTubeAudioCacheManager(
                 .url(buildRangeUrl(target.url, 0L, 63L))
                 .header("User-Agent", target.userAgent)
                 .build()
-            client.newCall(req).execute().use { resp ->
+            probeClient.newCall(req).execute().use { resp ->
                 val code = resp.code
                 val bytesRead = if (code == 200 || code == 206) {
                     val buf = ByteArray(16)
@@ -714,7 +637,7 @@ class YouTubeAudioCacheManager(
     private suspend fun resolveStreams(videoId: String, forceRefreshVisitor: Boolean): ResolvedStreams? {
         val vd = ensureVisitorData(videoId, forceRefreshVisitor)
 
-        for (profile in defaultClientProfiles()) {
+        for (profile in orderClientProfiles(lastWorkingClientName)) {
             try {
                 val clientObj = JsonObject().apply {
                     addProperty("clientName", profile.name)
@@ -760,6 +683,7 @@ class YouTubeAudioCacheManager(
 
                 val probeTarget = candidate.audioStudioCache ?: candidate.audioHigh ?: candidate.audioLow ?: continue
                 if (probeStreamUrl(probeTarget)) {
+                    lastWorkingClientName = profile.name
                     Log.d(TAG, "Resolved working stream for $videoId via ${profile.name}")
                     return candidate
                 } else {
@@ -896,185 +820,6 @@ class YouTubeAudioCacheManager(
             }
             return true
         }
-    }
-
-    private fun isBackendHealthy(baseUrl: String): Boolean {
-        return try {
-            val req = Request.Builder()
-                .url("${baseUrl}health")
-                .get()
-                .build()
-            backendClient.newCall(req).execute().use { resp ->
-                resp.isSuccessful
-            }
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    private fun downloadUrlWithClient(
-        httpClient: OkHttpClient,
-        url: String,
-        userAgent: String?,
-        tmpFile: File,
-        onProgress: (downloadedBytes: Long, totalBytes: Long, speedBps: Long) -> Unit
-    ): Boolean {
-        val reqBuilder = Request.Builder().url(url).get()
-        if (!userAgent.isNullOrBlank()) {
-            reqBuilder.header("User-Agent", userAgent)
-        }
-        httpClient.newCall(reqBuilder.build()).execute().use { resp ->
-            if (!resp.isSuccessful) return false
-            val body = resp.body ?: return false
-            val total = body.contentLength().coerceAtLeast(0L)
-            var downloaded = 0L
-            val startNs = System.nanoTime()
-            val buf = ByteArray(32_768)
-
-            body.byteStream().use { input ->
-                FileOutputStream(tmpFile).use { output ->
-                    while (true) {
-                        val read = input.read(buf)
-                        if (read < 0) break
-                        output.write(buf, 0, read)
-                        downloaded += read
-                        val elapsed = ((System.nanoTime() - startNs) / 1_000_000_000.0).coerceAtLeast(0.05)
-                        onProgress(downloaded, total, (downloaded / elapsed).toLong())
-                    }
-                }
-            }
-            return downloaded > 16_384L
-        }
-    }
-
-    private suspend fun downloadAudioViaBackend(
-        videoId: String,
-        preferDataSaver: Boolean,
-        outputFile: File,
-        onProgress: (downloadedBytes: Long, totalBytes: Long, speedBps: Long) -> Unit
-    ): Boolean = withContext(Dispatchers.IO) {
-        val baseUrl = normalizeBackendBaseUrl(backendBaseUrlProvider?.invoke()) ?: return@withContext false
-        if (!isBackendHealthy(baseUrl)) {
-            Log.d(TAG, "yt-dlp backend at $baseUrl is offline/unreachable")
-            return@withContext false
-        }
-
-        val tmpFile = File(outputFile.parentFile ?: cacheDir, "${outputFile.name}.backend.part")
-        if (tmpFile.exists()) tmpFile.delete()
-
-        try {
-            // Fast path: ask backend yt-dlp for a direct stream URL and verify it isn't 403-blocked
-            val directStreamUrl = try {
-                val req = Request.Builder()
-                    .url("${baseUrl}api/stream/$videoId")
-                    .get()
-                    .build()
-                backendClient.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        resp.body?.string()?.let { parseBackendStreamUrl(it) }
-                    } else null
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null
-            }
-
-            if (directStreamUrl != null) {
-                val probeTarget = StreamTarget(
-                    url = directStreamUrl,
-                    contentLength = 0L,
-                    ext = "m4a",
-                    userAgent = WATCH_UA,
-                    clientName = "YTDLP_STREAM"
-                )
-                if (probeStreamUrl(probeTarget)) {
-                    val ok = downloadUrlWithClient(client, directStreamUrl, WATCH_UA, tmpFile, onProgress)
-                    if (ok && tmpFile.exists() && tmpFile.length() > 16_384L) {
-                        if (outputFile.exists()) outputFile.delete()
-                        if (tmpFile.renameTo(outputFile)) {
-                            Log.d(TAG, "Downloaded $videoId via yt-dlp stream URL")
-                            return@withContext true
-                        }
-                    }
-                    tmpFile.delete()
-                }
-            }
-
-            // Full proxy path: backend downloads audio with yt-dlp and serves it via /api/files/{filename}
-            val payload = JsonObject().apply {
-                addProperty("videoId", videoId)
-                addProperty("mediaType", "audio")
-                addProperty("quality", if (preferDataSaver) "128 kbps" else "192 kbps")
-            }
-            val startReq = Request.Builder()
-                .url("${baseUrl}api/download")
-                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-                .build()
-
-            val taskId = backendClient.newCall(startReq).execute().use { resp ->
-                if (!resp.isSuccessful) return@use null
-                val body = resp.body?.string() ?: return@use null
-                @Suppress("DEPRECATION")
-                JsonParser().parse(body).asJsonObject.get("taskId")?.takeIf { !it.isJsonNull }?.asString
-            } ?: return@withContext false
-
-            var completedFilename: String? = null
-            for (attempt in 0 until 90) {
-                ensureActive()
-                delay(1200L)
-                val pollReq = Request.Builder()
-                    .url("${baseUrl}api/tasks/$taskId")
-                    .get()
-                    .build()
-                val snapshot = try {
-                    backendClient.newCall(pollReq).execute().use { resp ->
-                        if (!resp.isSuccessful) return@use null
-                        resp.body?.string()?.let { parseBackendTaskStatus(it) }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    null
-                } ?: continue
-
-                when (snapshot.status) {
-                    "COMPLETED" -> {
-                        completedFilename = snapshot.filename
-                        break
-                    }
-                    "FAILED", "ERROR", "CANCELLED" -> {
-                        Log.w(TAG, "yt-dlp backend task $taskId failed: ${snapshot.errorMessage}")
-                        return@withContext false
-                    }
-                }
-            }
-
-            val filename = completedFilename ?: return@withContext false
-            val encodedFilename = encodeBackendFilename(filename)
-            val ok = downloadUrlWithClient(
-                httpClient = backendClient,
-                url = "${baseUrl}api/files/$encodedFilename",
-                userAgent = null,
-                tmpFile = tmpFile,
-                onProgress = onProgress
-            )
-            if (ok && tmpFile.exists() && tmpFile.length() > 16_384L) {
-                if (outputFile.exists()) outputFile.delete()
-                if (tmpFile.renameTo(outputFile)) {
-                    Log.d(TAG, "Downloaded $videoId via yt-dlp backend proxy ($filename)")
-                    return@withContext true
-                }
-            }
-        } catch (e: CancellationException) {
-            tmpFile.delete()
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "yt-dlp backend fallback error for $videoId: ${e.message}")
-        } finally {
-            tmpFile.delete()
-        }
-        false
     }
 
     private fun enforceCacheLimit() {
