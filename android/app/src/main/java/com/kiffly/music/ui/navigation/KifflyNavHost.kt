@@ -1,8 +1,10 @@
 package com.kiffly.music.ui.navigation
 
+import android.app.Activity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +37,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -50,12 +53,16 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -84,6 +91,7 @@ import com.kiffly.music.ui.theme.CyanAccent
 import com.kiffly.music.ui.theme.DarkBackground
 import com.kiffly.music.ui.theme.DarkSurfaceCard
 import com.kiffly.music.ui.theme.DarkSurfaceElevated
+import com.kiffly.music.ui.theme.ErrorRed
 import com.kiffly.music.ui.theme.PrimaryPurple
 import com.kiffly.music.ui.theme.PrimaryPurpleLight
 import com.kiffly.music.ui.theme.SuccessGreen
@@ -120,9 +128,33 @@ fun KifflyNavHost(
     val youtubeAuthState by musicViewModel.youtubeAuthState.collectAsState()
     val youtubePlaylists by musicViewModel.youtubePlaylists.collectAsState()
     val updateState by settingsViewModel.updateState.collectAsState()
+    val isMandatoryUpdateLocked = settingsViewModel.isMandatoryUpdateLocked(updateState)
 
     LaunchedEffect(Unit) {
         settingsViewModel.checkForUpdates(silent = true)
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                settingsViewModel.checkForUpdates(silent = true)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(isMandatoryUpdateLocked) {
+        if (isMandatoryUpdateLocked) {
+            musicViewModel.playbackManager.explicitPause()
+        }
+    }
+
+    BackHandler(enabled = isMandatoryUpdateLocked) {
+        // Kunci tombol kembali selama pembaruan wajib belum terpasang
     }
 
     val showBottomBar = currentRoute in listOf(
@@ -224,11 +256,18 @@ fun KifflyNavHost(
     if (hasUpdateDialog) {
         when (val state = updateState) {
             is AppUpdateUiState.Available -> {
+                val isMandatory = state.info.isMandatory
                 val sizeMb = if (state.info.sizeBytes > 0L) {
                     String.format(java.util.Locale.US, " (%.1f MB)", state.info.sizeBytes / (1024.0 * 1024.0))
                 } else ""
                 AlertDialog(
-                    onDismissRequest = { settingsViewModel.dismissUpdateDialog() },
+                    onDismissRequest = {
+                        if (!isMandatory) settingsViewModel.dismissUpdateDialog()
+                    },
+                    properties = DialogProperties(
+                        dismissOnBackPress = !isMandatory,
+                        dismissOnClickOutside = !isMandatory
+                    ),
                     containerColor = DarkSurfaceElevated,
                     title = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -240,7 +279,7 @@ fun KifflyNavHost(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Pembaruan Tersedia!",
+                                text = if (isMandatory) "Pembaruan Wajib!" else "Pembaruan Tersedia!",
                                 color = TextPrimary,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 18.sp
@@ -255,7 +294,17 @@ fun KifflyNavHost(
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold
                             )
-                            Spacer(modifier = Modifier.height(2.dp))
+                            if (isMandatory) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "Versi aplikasi lama sudah tidak dapat digunakan lagi. Anda wajib memperbarui aplikasi terlebih dahulu sebelum melanjutkan.",
+                                    color = ErrorRed,
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = "Playlist, riwayat, & unduhan Anda tetap aman.",
                                 color = SuccessGreen,
@@ -338,19 +387,30 @@ fun KifflyNavHost(
                         }
                     },
                     dismissButton = {
-                        TextButton(onClick = { settingsViewModel.dismissUpdateDialog() }) {
-                            Text("Nanti", color = TextSecondary)
+                        if (isMandatory) {
+                            TextButton(onClick = { (context as? Activity)?.finishAffinity() }) {
+                                Text("Keluar Aplikasi", color = TextSecondary)
+                            }
+                        } else {
+                            TextButton(onClick = { settingsViewModel.dismissUpdateDialog() }) {
+                                Text("Nanti", color = TextSecondary)
+                            }
                         }
                     }
                 )
             }
             is AppUpdateUiState.Downloading -> {
+                val isMandatory = state.info.isMandatory
                 AlertDialog(
                     onDismissRequest = {},
+                    properties = DialogProperties(
+                        dismissOnBackPress = false,
+                        dismissOnClickOutside = false
+                    ),
                     containerColor = DarkSurfaceElevated,
                     title = {
                         Text(
-                            text = "Mengunduh Pembaruan",
+                            text = if (isMandatory) "Mengunduh Pembaruan Wajib" else "Mengunduh Pembaruan",
                             color = TextPrimary,
                             fontWeight = FontWeight.Bold
                         )
@@ -374,8 +434,15 @@ fun KifflyNavHost(
                 )
             }
             is AppUpdateUiState.PermissionRequired -> {
+                val isMandatory = state.info.isMandatory
                 AlertDialog(
-                    onDismissRequest = { settingsViewModel.dismissUpdateDialog() },
+                    onDismissRequest = {
+                        if (!isMandatory) settingsViewModel.dismissUpdateDialog()
+                    },
+                    properties = DialogProperties(
+                        dismissOnBackPress = !isMandatory,
+                        dismissOnClickOutside = !isMandatory
+                    ),
                     containerColor = DarkSurfaceElevated,
                     title = {
                         Text(
@@ -407,8 +474,15 @@ fun KifflyNavHost(
                 )
             }
             is AppUpdateUiState.ReadyToInstall -> {
+                val isMandatory = state.info.isMandatory
                 AlertDialog(
-                    onDismissRequest = { settingsViewModel.dismissUpdateDialog() },
+                    onDismissRequest = {
+                        if (!isMandatory) settingsViewModel.dismissUpdateDialog()
+                    },
+                    properties = DialogProperties(
+                        dismissOnBackPress = !isMandatory,
+                        dismissOnClickOutside = !isMandatory
+                    ),
                     containerColor = DarkSurfaceElevated,
                     title = {
                         Text(
@@ -433,15 +507,29 @@ fun KifflyNavHost(
                         }
                     },
                     dismissButton = {
-                        TextButton(onClick = { settingsViewModel.dismissUpdateDialog() }) {
-                            Text("Tutup", color = TextSecondary)
+                        if (isMandatory) {
+                            TextButton(onClick = { (context as? Activity)?.finishAffinity() }) {
+                                Text("Keluar Aplikasi", color = TextSecondary)
+                            }
+                        } else {
+                            TextButton(onClick = { settingsViewModel.dismissUpdateDialog() }) {
+                                Text("Tutup", color = TextSecondary)
+                            }
                         }
                     }
                 )
             }
             is AppUpdateUiState.Error -> {
+                val pendingInfo = state.pendingInfo
+                val isMandatory = pendingInfo?.isMandatory == true
                 AlertDialog(
-                    onDismissRequest = { settingsViewModel.dismissUpdateDialog() },
+                    onDismissRequest = {
+                        if (!isMandatory) settingsViewModel.dismissUpdateDialog()
+                    },
+                    properties = DialogProperties(
+                        dismissOnBackPress = !isMandatory,
+                        dismissOnClickOutside = !isMandatory
+                    ),
                     containerColor = DarkSurfaceElevated,
                     title = {
                         Text(
@@ -458,8 +546,28 @@ fun KifflyNavHost(
                         )
                     },
                     confirmButton = {
-                        TextButton(onClick = { settingsViewModel.dismissUpdateDialog() }) {
-                            Text("Tutup", color = CyanAccent)
+                        if (pendingInfo != null) {
+                            Button(
+                                onClick = { settingsViewModel.downloadAndInstallUpdate(pendingInfo) },
+                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryPurple)
+                            ) {
+                                Text("Coba Lagi", color = TextPrimary, fontWeight = FontWeight.Bold)
+                            }
+                        } else {
+                            TextButton(onClick = { settingsViewModel.dismissUpdateDialog() }) {
+                                Text("Tutup", color = CyanAccent)
+                            }
+                        }
+                    },
+                    dismissButton = {
+                        if (isMandatory) {
+                            TextButton(onClick = { (context as? Activity)?.finishAffinity() }) {
+                                Text("Keluar Aplikasi", color = TextSecondary)
+                            }
+                        } else if (pendingInfo != null) {
+                            TextButton(onClick = { settingsViewModel.dismissUpdateDialog() }) {
+                                Text("Tutup", color = TextSecondary)
+                            }
                         }
                     }
                 )
@@ -468,6 +576,13 @@ fun KifflyNavHost(
         }
     }
 
+    if (isMandatoryUpdateLocked) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(DarkBackground)
+        )
+    } else {
     Scaffold(
         containerColor = DarkBackground,
         bottomBar = {
@@ -514,7 +629,8 @@ fun KifflyNavHost(
             !isAudioOnlyMode &&
             videoOverlayBounds != null &&
             songToDownload == null &&
-            songForPlaylist == null
+            songForPlaylist == null &&
+            !hasUpdateDialog
 
         Box(
             modifier = Modifier
@@ -757,4 +873,5 @@ fun KifflyNavHost(
         }
     }
 }
+    }
 }

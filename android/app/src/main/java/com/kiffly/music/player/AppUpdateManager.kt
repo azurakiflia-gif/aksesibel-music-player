@@ -27,7 +27,8 @@ data class AppUpdateInfo(
     val apkDownloadUrl: String,
     val fileName: String,
     val sizeBytes: Long,
-    val changelogSections: List<ReleaseChangelogSection> = emptyList()
+    val changelogSections: List<ReleaseChangelogSection> = emptyList(),
+    val isMandatory: Boolean = true
 )
 
 sealed class UpdateCheckResult {
@@ -43,6 +44,14 @@ object AppUpdateManager {
     private const val RELEASES_LIST_API =
         "https://api.github.com/repos/azurakiflia-gif/aksesibel-music-player/releases?per_page=8"
     private const val UPDATES_DIR = "updates"
+    private const val PREFS_UPDATE_CACHE = "kiffly_update_cache"
+    private const val KEY_VERSION_NAME = "cached_version_name"
+    private const val KEY_RELEASE_NAME = "cached_release_name"
+    private const val KEY_RELEASE_NOTES = "cached_release_notes"
+    private const val KEY_APK_URL = "cached_apk_url"
+    private const val KEY_FILE_NAME = "cached_file_name"
+    private const val KEY_SIZE_BYTES = "cached_size_bytes"
+    private const val KEY_MANDATORY = "cached_mandatory"
 
     val CURRENT_VERSION_HIGHLIGHTS: List<Pair<String, String>> = listOf(
         "Login Akun YouTube di Pengaturan" to "Masuk langsung dengan akun Google/YouTube secara aman untuk membuka rekomendasi pribadi dan pengelolaan playlist YouTube.",
@@ -54,7 +63,7 @@ object AppUpdateManager {
         "Menu Channel Muat Semua Konten Otomatis" to "Gulir daftar video di menu Channel untuk memuat seluruh koleksi video channel secara bertahap.",
         "Tambah Folder ke Playlist di Tab Lokal" to "Tambahkan 1 folder lagu lokal sekaligus atau per lagu ke playlist langsung dari dalam tab Lokal.",
         "Aksesibilitas Adaptif & Responsif" to "Fitur TalkBack aktif otomatis saat pembaca layar menyala dan nonaktif saat pembaca layar dimatikan agar sentuhan tetap responsif.",
-        "Cek & Pasang Pembaruan Otomatis" to "Notifikasi otomatis saat ada versi terbaru beserta daftar fitur baru sebelum mengunduh."
+        "Pembaruan Wajib & Otomatis" to "Ketika versi terbaru tersedia, pengguna wajib memperbarui aplikasi agar tetap kompatibel dan mendapatkan fitur serta perbaikan terkini."
     )
 
     fun getCurrentVersionName(context: Context): String {
@@ -97,8 +106,17 @@ object AppUpdateManager {
                         }
                     }
 
-                    val target = latestObj ?: return@withContext UpdateCheckResult.UpToDate
-                    return@withContext buildUpdateAvailableFromJson(target, sections)
+                    val target = latestObj ?: run {
+                        clearPendingMandatoryUpdate(context)
+                        return@withContext UpdateCheckResult.UpToDate
+                    }
+                    val result = buildUpdateAvailableFromJson(target, sections, currentVersion)
+                    if (result is UpdateCheckResult.UpdateAvailable && result.info.isMandatory) {
+                        savePendingMandatoryUpdate(context, result.info)
+                    } else if (result is UpdateCheckResult.UpToDate) {
+                        clearPendingMandatoryUpdate(context)
+                    }
+                    return@withContext result
                 }
             } else {
                 listConn.disconnect()
@@ -109,6 +127,7 @@ object AppUpdateManager {
             val code = connection.responseCode
             if (code == HttpURLConnection.HTTP_NOT_FOUND) {
                 connection.disconnect()
+                clearPendingMandatoryUpdate(context)
                 return@withContext UpdateCheckResult.UpToDate
             }
             if (code !in 200..299) {
@@ -127,6 +146,7 @@ object AppUpdateManager {
 
             val remoteVersion = tagName.removePrefix("v").removePrefix("V").trim()
             if (!isNewerVersion(remoteVersion, currentVersion)) {
+                clearPendingMandatoryUpdate(context)
                 return@withContext UpdateCheckResult.UpToDate
             }
 
@@ -136,7 +156,13 @@ object AppUpdateManager {
             } else {
                 emptyList()
             }
-            buildUpdateAvailableFromJson(json, sections)
+            val result = buildUpdateAvailableFromJson(json, sections, currentVersion)
+            if (result is UpdateCheckResult.UpdateAvailable && result.info.isMandatory) {
+                savePendingMandatoryUpdate(context, result.info)
+            } else if (result is UpdateCheckResult.UpToDate) {
+                clearPendingMandatoryUpdate(context)
+            }
+            result
         } catch (e: Exception) {
             UpdateCheckResult.Error(e.localizedMessage ?: "Tidak dapat terhubung ke server pembaruan.")
         }
@@ -153,7 +179,8 @@ object AppUpdateManager {
 
     private fun buildUpdateAvailableFromJson(
         json: JSONObject,
-        sections: List<ReleaseChangelogSection>
+        sections: List<ReleaseChangelogSection>,
+        currentVersion: String
     ): UpdateCheckResult {
         val tagName = json.optString("tag_name", "").trim()
         val remoteVersion = tagName.removePrefix("v").removePrefix("V").trim()
@@ -181,6 +208,11 @@ object AppUpdateManager {
 
         val releaseName = json.optString("name", "").ifBlank { "Versi $remoteVersion" }
         val releaseNotes = json.optString("body", "").trim()
+        val mandatory = isMandatoryUpdate(
+            releaseNotes = releaseNotes,
+            currentVersion = currentVersion,
+            remoteVersion = remoteVersion
+        )
 
         return UpdateCheckResult.UpdateAvailable(
             AppUpdateInfo(
@@ -190,16 +222,93 @@ object AppUpdateManager {
                 apkDownloadUrl = apkUrl,
                 fileName = apkName,
                 sizeBytes = apkSize,
-                changelogSections = sections
+                changelogSections = sections,
+                isMandatory = mandatory
             )
         )
     }
 
-    private fun parseChangelogBullets(rawBody: String): List<String> {
+    internal fun isMandatoryUpdate(
+        releaseNotes: String,
+        currentVersion: String,
+        remoteVersion: String
+    ): Boolean {
+        if (!isNewerVersion(remoteVersion, currentVersion)) return false
+        if (releaseNotes.contains("[OPSIONAL]", ignoreCase = true) ||
+            releaseNotes.contains("[OPTIONAL]", ignoreCase = true)
+        ) {
+            return false
+        }
+        val minVerMatch = Regex(
+            "\\[?MIN_VERSION\\s*[:=]\\s*v?([0-9]+(?:\\.[0-9]+)*)\\]?",
+            RegexOption.IGNORE_CASE
+        ).find(releaseNotes)
+        if (minVerMatch != null) {
+            return isNewerVersion(minVerMatch.groupValues[1], currentVersion)
+        }
+        return true
+    }
+
+    fun getCachedMandatoryUpdate(context: Context): AppUpdateInfo? {
+        val prefs = context.getSharedPreferences(PREFS_UPDATE_CACHE, Context.MODE_PRIVATE)
+        val cachedVersion = prefs.getString(KEY_VERSION_NAME, null)?.trim().orEmpty()
+        if (cachedVersion.isBlank()) return null
+        val currentVersion = getCurrentVersionName(context)
+        if (!isNewerVersion(cachedVersion, currentVersion)) {
+            clearPendingMandatoryUpdate(context)
+            return null
+        }
+        val mandatory = prefs.getBoolean(KEY_MANDATORY, true)
+        val apkUrl = prefs.getString(KEY_APK_URL, null).orEmpty()
+        if (!mandatory || apkUrl.isBlank()) return null
+        val releaseNotes = prefs.getString(KEY_RELEASE_NOTES, "") ?: ""
+        val bullets = parseChangelogBullets(releaseNotes)
+        val sections = if (bullets.isNotEmpty()) {
+            listOf(ReleaseChangelogSection(versionName = cachedVersion, bullets = bullets))
+        } else {
+            emptyList()
+        }
+        return AppUpdateInfo(
+            versionName = cachedVersion,
+            releaseName = prefs.getString(KEY_RELEASE_NAME, null) ?: "Versi $cachedVersion",
+            releaseNotes = releaseNotes,
+            apkDownloadUrl = apkUrl,
+            fileName = prefs.getString(KEY_FILE_NAME, null)
+                ?: "Aksesibel_Music_Player_v$cachedVersion.apk",
+            sizeBytes = prefs.getLong(KEY_SIZE_BYTES, 0L),
+            changelogSections = sections,
+            isMandatory = true
+        )
+    }
+
+    fun savePendingMandatoryUpdate(context: Context, info: AppUpdateInfo) {
+        context.getSharedPreferences(PREFS_UPDATE_CACHE, Context.MODE_PRIVATE).edit()
+            .putString(KEY_VERSION_NAME, info.versionName)
+            .putString(KEY_RELEASE_NAME, info.releaseName)
+            .putString(KEY_RELEASE_NOTES, info.releaseNotes)
+            .putString(KEY_APK_URL, info.apkDownloadUrl)
+            .putString(KEY_FILE_NAME, info.fileName)
+            .putLong(KEY_SIZE_BYTES, info.sizeBytes)
+            .putBoolean(KEY_MANDATORY, info.isMandatory)
+            .apply()
+    }
+
+    fun clearPendingMandatoryUpdate(context: Context) {
+        context.getSharedPreferences(PREFS_UPDATE_CACHE, Context.MODE_PRIVATE).edit()
+            .clear()
+            .apply()
+    }
+
+    internal fun parseChangelogBullets(rawBody: String): List<String> {
         if (rawBody.isBlank()) return emptyList()
+        val markerRegex = Regex(
+            "\\[(?:WAJIB|MANDATORY|OPSIONAL|OPTIONAL)\\]|\\[?MIN_VERSION\\s*[:=]\\s*v?[0-9]+(?:\\.[0-9]+)*\\]?",
+            RegexOption.IGNORE_CASE
+        )
         return rawBody.lines()
             .map { line ->
                 line.trim()
+                    .replace(markerRegex, "")
                     .removePrefix("- ")
                     .removePrefix("* ")
                     .removePrefix("• ")
@@ -355,7 +464,7 @@ object AppUpdateManager {
         throw IllegalStateException("Terlalu banyak pengalihan URL")
     }
 
-    private fun isNewerVersion(remote: String, current: String): Boolean {
+    internal fun isNewerVersion(remote: String, current: String): Boolean {
         val remoteBase = remote.substringBefore('-').split('.').mapNotNull { it.toIntOrNull() }
         val currentBase = current.substringBefore('-').split('.').mapNotNull { it.toIntOrNull() }
         if (remoteBase.isEmpty() || currentBase.isEmpty()) {

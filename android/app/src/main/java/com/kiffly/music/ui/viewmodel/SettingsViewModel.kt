@@ -3,6 +3,7 @@ package com.kiffly.music.ui.viewmodel
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Environment
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -29,7 +30,11 @@ sealed class AppUpdateUiState {
     data class Downloading(val info: AppUpdateInfo, val progressPercent: Int) : AppUpdateUiState()
     data class PermissionRequired(val info: AppUpdateInfo, val apkFile: File) : AppUpdateUiState()
     data class ReadyToInstall(val info: AppUpdateInfo, val apkFile: File) : AppUpdateUiState()
-    data class Error(val message: String, val showDialog: Boolean) : AppUpdateUiState()
+    data class Error(
+        val message: String,
+        val showDialog: Boolean,
+        val pendingInfo: AppUpdateInfo? = null
+    ) : AppUpdateUiState()
 }
 
 class SettingsViewModel(
@@ -139,21 +144,42 @@ class SettingsViewModel(
     private val _updateState = MutableStateFlow<AppUpdateUiState>(AppUpdateUiState.Idle)
     val updateState: StateFlow<AppUpdateUiState> = _updateState.asStateFlow()
 
-    private var hasCheckedStartupUpdate = false
+    private var lastSilentCheckRealtimeMs = 0L
 
     init {
+        AppUpdateManager.getCachedMandatoryUpdate(context)?.let { cached ->
+            _updateState.value = AppUpdateUiState.Available(cached)
+        }
         calculateStorageUsage()
     }
 
+    fun isMandatoryUpdateLocked(state: AppUpdateUiState = _updateState.value): Boolean {
+        return when (state) {
+            is AppUpdateUiState.Available -> state.info.isMandatory
+            is AppUpdateUiState.Downloading -> state.info.isMandatory
+            is AppUpdateUiState.PermissionRequired -> state.info.isMandatory
+            is AppUpdateUiState.ReadyToInstall -> state.info.isMandatory
+            is AppUpdateUiState.Error -> state.showDialog && state.pendingInfo?.isMandatory == true
+            else -> false
+        }
+    }
+
     fun checkForUpdates(silent: Boolean = false) {
-        if (silent && hasCheckedStartupUpdate) return
-        if (_updateState.value is AppUpdateUiState.Checking ||
-            _updateState.value is AppUpdateUiState.Downloading
+        val currentState = _updateState.value
+        if (currentState is AppUpdateUiState.Checking ||
+            currentState is AppUpdateUiState.Downloading ||
+            currentState is AppUpdateUiState.PermissionRequired ||
+            currentState is AppUpdateUiState.ReadyToInstall
         ) {
             return
         }
-        hasCheckedStartupUpdate = true
-        if (!silent) {
+        val now = SystemClock.elapsedRealtime()
+        if (silent && lastSilentCheckRealtimeMs != 0L && (now - lastSilentCheckRealtimeMs) < 15_000L) {
+            return
+        }
+        if (silent) {
+            lastSilentCheckRealtimeMs = now
+        } else {
             _updateState.value = AppUpdateUiState.Checking
         }
 
@@ -170,10 +196,17 @@ class SettingsViewModel(
                     }
                 }
                 is UpdateCheckResult.Error -> {
-                    _updateState.value = if (silent) {
-                        AppUpdateUiState.Idle
-                    } else {
-                        AppUpdateUiState.Error(result.message, showDialog = false)
+                    val cached = AppUpdateManager.getCachedMandatoryUpdate(context)
+                    _updateState.value = when {
+                        silent && _updateState.value is AppUpdateUiState.Available -> _updateState.value
+                        silent && cached != null -> AppUpdateUiState.Available(cached)
+                        silent -> AppUpdateUiState.Idle
+                        cached != null -> AppUpdateUiState.Error(
+                            message = result.message,
+                            showDialog = true,
+                            pendingInfo = cached
+                        )
+                        else -> AppUpdateUiState.Error(result.message, showDialog = false)
                     }
                 }
             }
@@ -196,7 +229,8 @@ class SettingsViewModel(
             if (apkFile == null) {
                 _updateState.value = AppUpdateUiState.Error(
                     message = "Gagal mengunduh pembaruan APK. Periksa koneksi internet Anda.",
-                    showDialog = true
+                    showDialog = true,
+                    pendingInfo = info
                 )
                 return@launch
             }
@@ -224,7 +258,8 @@ class SettingsViewModel(
         if (!apkFile.exists()) {
             _updateState.value = AppUpdateUiState.Error(
                 message = "File APK pembaruan sudah dihapus. Silakan unduh ulang.",
-                showDialog = true
+                showDialog = true,
+                pendingInfo = info
             )
             return
         }
@@ -237,6 +272,7 @@ class SettingsViewModel(
     }
 
     fun dismissUpdateDialog() {
+        if (isMandatoryUpdateLocked()) return
         _updateState.value = AppUpdateUiState.Idle
     }
 
