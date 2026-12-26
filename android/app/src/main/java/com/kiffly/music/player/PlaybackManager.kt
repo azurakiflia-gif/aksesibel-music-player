@@ -13,11 +13,13 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.audio.SonicAudioProcessor
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.kiffly.music.data.model.Song
 import com.kiffly.music.data.remote.ApiClient
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.PlayerConstants
@@ -126,8 +128,12 @@ class PlaybackManager(
     val cacheState: StateFlow<CacheState> = _cacheState.asStateFlow()
 
     private var cacheJob: Job? = null
+    private var prefetchJob: Job? = null
     private var currentCachedFile: File? = null
     private var currentCachedVideoId: String? = null
+    private var currentResolvedStream: YouTubeAudioCacheManager.StreamTarget? = null
+    private var currentResolvedVideoId: String? = null
+    private var isStreamingRemoteInExoPlayer: Boolean = false
     private var pendingHandoffSongId: String? = null
     private var shouldPlayAfterHandoff: Boolean = true
     private var lastYouTubePosElapsedMs: Long = 0L
@@ -251,6 +257,30 @@ class PlaybackManager(
 
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 Log.e("PlaybackManager", "ExoPlayer playback error: ${error.message}", error)
+                if (isStreamingRemoteInExoPlayer) {
+                    isStreamingRemoteInExoPlayer = false
+                    pendingHandoffSongId = null
+                    currentResolvedStream = null
+                    val song = queueManager.currentSong.value
+                    if (song != null && !song.isDownloaded && !song.id.startsWith("local_")) {
+                        val resumeSec = (_currentPositionMs.value / 1000f).coerceAtLeast(0f)
+                        val shouldPlay = !userRequestedPause
+                        exoPlayer.stop()
+                        _activeSource.value = PlayerSource.ONLINE_STREAM
+                        lastYouTubePosElapsedMs = SystemClock.elapsedRealtime()
+                        if (isPlayerReady && activeYouTubePlayer != null) {
+                            if (shouldPlay) {
+                                activeYouTubePlayer?.loadVideo(song.id, resumeSec)
+                            } else {
+                                activeYouTubePlayer?.cueVideo(song.id, resumeSec)
+                            }
+                        } else {
+                            pendingVideoId = song.id
+                            pendingStartSeconds = resumeSec
+                        }
+                        return
+                    }
+                }
                 if (pendingHandoffSongId != null) {
                     pendingHandoffSongId = null
                     return
@@ -305,6 +335,13 @@ class PlaybackManager(
         val cached = currentCachedFile
         if (cached != null && currentCachedVideoId == song.id && cached.exists()) {
             handoffOnlineToCachedExoPlayer(song, cached)
+        } else if (
+            currentResolvedStream != null &&
+            currentResolvedVideoId == song.id &&
+            _isAudioOnlyMode.value &&
+            _activeSource.value == PlayerSource.ONLINE_STREAM
+        ) {
+            handoffOnlineToStreamExoPlayer(song, currentResolvedStream!!)
         } else if (_cacheState.value == CacheState.IDLE || _cacheState.value == CacheState.UNAVAILABLE) {
             startBackgroundCacheForSong(song)
         }
@@ -540,6 +577,9 @@ class PlaybackManager(
         pendingHandoffSongId = null
         currentCachedFile = null
         currentCachedVideoId = null
+        currentResolvedStream = null
+        currentResolvedVideoId = null
+        isStreamingRemoteInExoPlayer = false
         _cacheState.value = CacheState.IDLE
 
         val path = song.localFilePath
@@ -556,6 +596,7 @@ class PlaybackManager(
             val uri = if (isContentUri) Uri.parse(path) else Uri.fromFile(File(path!!))
             playUriInExoPlayer(song, uri, startPositionMs = 0L)
             startHarmonyAnalysis(song, uri)
+            scheduleUpcomingPrefetch()
             return
         }
 
@@ -570,6 +611,7 @@ class PlaybackManager(
             val cacheUri = Uri.fromFile(alreadyCached)
             playUriInExoPlayer(song, cacheUri, startPositionMs = 0L)
             startHarmonyAnalysis(song, cacheUri)
+            scheduleUpcomingPrefetch()
             return
         }
 
@@ -594,6 +636,7 @@ class PlaybackManager(
             currentCachedVideoId = song.id
             _cacheState.value = CacheState.READY
             startHarmonyAnalysis(song, Uri.fromFile(alreadyCached))
+            scheduleUpcomingPrefetch()
         } else {
             startBackgroundCacheForSong(song)
         }
@@ -615,6 +658,7 @@ class PlaybackManager(
         _currentPositionMs.value = startPositionMs
 
         exoPlayer.stop()
+        isStreamingRemoteInExoPlayer = false
         exoPlayer.setMediaItem(mediaItem)
         exoPlayer.playbackParameters = PlaybackParameters.DEFAULT
         if (startPositionMs > 0L) {
@@ -633,7 +677,22 @@ class PlaybackManager(
         _cacheState.value = CacheState.DOWNLOADING
         cacheJob?.cancel()
         cacheJob = scope.launch {
-            val file = audioCacheManager.getOrDownloadCache(song.id)
+            val file = audioCacheManager.getOrDownloadCache(song.id) { resolvedTarget ->
+                if (queueManager.currentSong.value?.id == song.id) {
+                    scope.launch {
+                        if (queueManager.currentSong.value?.id == song.id) {
+                            currentResolvedStream = resolvedTarget
+                            currentResolvedVideoId = song.id
+                            if ((_pitchSemitones.value != 0.0f || (_isAudioOnlyMode.value && audioEffectsManager.isAnyEffectActive())) &&
+                                _activeSource.value == PlayerSource.ONLINE_STREAM &&
+                                pendingHandoffSongId == null
+                            ) {
+                                handoffOnlineToStreamExoPlayer(song, resolvedTarget)
+                            }
+                        }
+                    }
+                }
+            }
             if (queueManager.currentSong.value?.id != song.id) return@launch
             if (file != null && file.exists()) {
                 currentCachedFile = file
@@ -645,8 +704,24 @@ class PlaybackManager(
                 ) {
                     handoffOnlineToCachedExoPlayer(song, file)
                 }
+                scheduleUpcomingPrefetch()
             } else {
                 _cacheState.value = CacheState.UNAVAILABLE
+            }
+        }
+    }
+
+    private fun scheduleUpcomingPrefetch() {
+        val queue = queueManager.queue.value
+        val currentIdx = queueManager.currentIndex.value
+        val upcomingIds = selectUpcomingPrefetchIds(queue, currentIdx, limit = 2)
+        if (upcomingIds.isEmpty()) return
+        prefetchJob?.cancel()
+        prefetchJob = scope.launch {
+            for (videoId in upcomingIds) {
+                if (audioCacheManager.getCachedFile(videoId) == null) {
+                    audioCacheManager.prefetchCache(videoId)
+                }
             }
         }
     }
@@ -701,7 +776,49 @@ class PlaybackManager(
             .build()
 
         exoPlayer.stop()
+        isStreamingRemoteInExoPlayer = false
         exoPlayer.setMediaItem(mediaItem)
+        musicPitchProcessor.setPitchFactor(_pitchFactor.value)
+        exoPlayer.playbackParameters = PlaybackParameters.DEFAULT
+        exoPlayer.seekTo(resumePosMs)
+        exoPlayer.prepare()
+    }
+
+    private fun handoffOnlineToStreamExoPlayer(
+        song: Song,
+        streamTarget: YouTubeAudioCacheManager.StreamTarget
+    ) {
+        if (pendingHandoffSongId == song.id) return
+        val now = SystemClock.elapsedRealtime()
+        val driftMs = if (_isPlaying.value && lastYouTubePosElapsedMs > 0L) {
+            (now - lastYouTubePosElapsedMs).coerceIn(0L, 1200L)
+        } else 0L
+        val resumePosMs = (_currentPositionMs.value + driftMs).coerceAtLeast(0L)
+
+        pendingHandoffSongId = song.id
+        shouldPlayAfterHandoff = _isPlaying.value
+        isStreamingRemoteInExoPlayer = true
+
+        val mediaMetadata = MediaMetadata.Builder()
+            .setTitle(song.title)
+            .setArtist(song.artist)
+            .setArtworkUri(if (song.thumbnailUrl.isNotBlank()) Uri.parse(song.thumbnailUrl) else null)
+            .build()
+
+        val mediaItem = MediaItem.Builder()
+            .setUri(Uri.parse(streamTarget.url))
+            .setMediaMetadata(mediaMetadata)
+            .build()
+
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent(streamTarget.userAgent)
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(8_000)
+            .setReadTimeoutMs(12_000)
+        val mediaSource = DefaultMediaSourceFactory(httpFactory).createMediaSource(mediaItem)
+
+        exoPlayer.stop()
+        exoPlayer.setMediaSource(mediaSource)
         musicPitchProcessor.setPitchFactor(_pitchFactor.value)
         exoPlayer.playbackParameters = PlaybackParameters.DEFAULT
         exoPlayer.seekTo(resumePosMs)
@@ -863,6 +980,7 @@ class PlaybackManager(
 
     fun release() {
         cacheJob?.cancel()
+        prefetchJob?.cancel()
         progressJob?.cancel()
         audioEffectsManager.releaseEffects()
         exoPlayer.release()
@@ -870,5 +988,26 @@ class PlaybackManager(
         persistentPlayerView = null
         activeYouTubePlayer = null
         isPlayerReady = false
+    }
+
+    companion object {
+        internal fun selectUpcomingPrefetchIds(
+            queue: List<Song>,
+            currentIndex: Int,
+            limit: Int = 2
+        ): List<String> {
+            if (queue.isEmpty() || limit <= 0) return emptyList()
+            val start = (currentIndex + 1).coerceAtLeast(0)
+            if (start >= queue.size) return emptyList()
+            val ids = ArrayList<String>(limit)
+            for (i in start until queue.size) {
+                val s = queue[i]
+                if (!s.isDownloaded && !s.id.startsWith("local_") && s.id.isNotBlank() && s.id !in ids) {
+                    ids.add(s.id)
+                    if (ids.size >= limit) break
+                }
+            }
+            return ids
+        }
     }
 }

@@ -26,6 +26,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
@@ -44,12 +46,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -91,6 +95,7 @@ fun SearchScreen(
     val currentSong by viewModel.currentSong.collectAsState()
 
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val screenReaderEnabled = LocalScreenReaderEnabled.current
 
     // Voice Search Intent Launcher
@@ -101,7 +106,7 @@ fun SearchScreen(
             val spokenMatches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
             val spokenQuery = spokenMatches?.firstOrNull()
             if (!spokenQuery.isNullOrBlank()) {
-                viewModel.onSearchQueryChanged(spokenQuery)
+                viewModel.searchImmediately(spokenQuery)
             }
         }
     }
@@ -165,6 +170,24 @@ fun SearchScreen(
                             )
                         }
                     }
+                    if (query.isNotBlank()) {
+                        IconButton(
+                            onClick = {
+                                viewModel.submitSearch()
+                                focusManager.clearFocus()
+                            },
+                            modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
+                                role = Role.Button
+                                contentDescription = "Konfirmasi penelusuran"
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = null,
+                                tint = PrimaryPurple
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = launchVoiceSearch,
                         modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
@@ -180,6 +203,13 @@ fun SearchScreen(
                 }
             },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(
+                onSearch = {
+                    viewModel.submitSearch()
+                    focusManager.clearFocus()
+                }
+            ),
             shape = RoundedCornerShape(14.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = DarkSurfaceElevated,
@@ -211,7 +241,7 @@ fun SearchScreen(
                         .clickable(
                             onClickLabel = if (screenReaderEnabled) "Cari lagu kategori $tag" else null,
                             role = talkBackRole(screenReaderEnabled)
-                        ) { viewModel.onSearchQueryChanged(tag) }
+                        ) { viewModel.searchImmediately(tag) }
                         .talkBackSemantics(screenReaderEnabled) {
                             role = Role.Button
                             contentDescription = "Kategori lagu: $tag. Ketuk untuk mencari."

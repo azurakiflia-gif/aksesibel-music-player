@@ -507,20 +507,11 @@ class MusicViewModel(
 
     fun onSearchQueryChanged(newQuery: String) {
         _searchQuery.value = newQuery
-        searchJob?.cancel()
-        val trimmed = newQuery.trim()
-        if (trimmed.length >= 2) {
-            searchJob = viewModelScope.launch {
-                delay(850) // allow complete typing before searching & auto-clearing box
-                performSearch(trimmed)
-            }
-        }
     }
 
     fun submitSearch() {
         val trimmed = _searchQuery.value.trim()
         if (trimmed.isNotEmpty()) {
-            searchJob?.cancel()
             performSearch(trimmed)
         }
     }
@@ -528,7 +519,6 @@ class MusicViewModel(
     fun searchImmediately(query: String) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return
-        searchJob?.cancel()
         _isSearchBoxVisible.value = true
         _searchQuery.value = trimmed
         performSearch(trimmed)
@@ -536,6 +526,7 @@ class MusicViewModel(
 
     fun clearSearchResults() {
         searchJob?.cancel()
+        _isSearching.value = false
         _searchQuery.value = ""
         _lastSearchedQuery.value = ""
         _searchResults.value = emptyList()
@@ -545,7 +536,8 @@ class MusicViewModel(
     fun performSearch(query: String) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return
-        viewModelScope.launch {
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
             _isSearching.value = true
             _searchError.value = null
             _lastSearchedQuery.value = trimmed
@@ -627,6 +619,11 @@ class MusicViewModel(
                 recsFeedSource = page.feedSource
                 recordSeenRecommendations(page.songs)
                 _isLoadingRecommendations.value = false
+                page.songs.firstOrNull { !it.isDownloaded && !it.id.startsWith("local_") }?.id?.let { sampleId ->
+                    viewModelScope.launch {
+                        playbackManager.audioCacheManager.warmUpVisitorData(sampleId)
+                    }
+                }
             }.onFailure {
                 _isLoadingRecommendations.value = false
             }

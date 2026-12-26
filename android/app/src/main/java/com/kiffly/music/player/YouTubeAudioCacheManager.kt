@@ -9,6 +9,7 @@ import android.util.Log
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -28,6 +29,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.regex.Pattern
@@ -60,6 +62,13 @@ class YouTubeAudioCacheManager(private val context: Context) {
     @Volatile
     private var lastWorkingClientName: String? = null
     private val visitorMutex = Mutex()
+    private val resolvedStreamCache = ConcurrentHashMap<String, CachedStreamEntry>()
+    private val inFlightCacheDownloads = ConcurrentHashMap<String, CompletableDeferred<File?>>()
+
+    private data class CachedStreamEntry(
+        val streams: ResolvedStreams,
+        val expiresAtMs: Long
+    )
 
     companion object {
         private const val TAG = "YTAudioCache"
@@ -247,57 +256,115 @@ class YouTubeAudioCacheManager(private val context: Context) {
      */
     fun getCachedFile(videoId: String): File? {
         if (videoId.isBlank() || videoId.startsWith("local_")) return null
-        val m4a = File(cacheDir, "$videoId.m4a")
-        if (m4a.exists() && m4a.length() > 16_384L) {
-            m4a.setLastModified(System.currentTimeMillis())
-            return m4a
-        }
-        val webm = File(cacheDir, "$videoId.webm")
-        if (webm.exists() && webm.length() > 16_384L) {
-            webm.setLastModified(System.currentTimeMillis())
-            return webm
+        for (ext in listOf("m4a", "webm", "mp4")) {
+            val candidate = File(cacheDir, "$videoId.$ext")
+            if (candidate.exists() && candidate.length() > 16_384L) {
+                candidate.setLastModified(System.currentTimeMillis())
+                return candidate
+            }
         }
         return null
     }
 
     /**
-     * Extracts audio stream URL and downloads it in parallel chunks into cacheDir.
+     * Pre-warms YouTube visitorData without downloading full audio so first-play stream resolution is faster.
      */
-    suspend fun getOrDownloadCache(videoId: String): File? = withContext(Dispatchers.IO) {
+    suspend fun warmUpVisitorData(sampleVideoId: String) = withContext(Dispatchers.IO) {
+        if (sampleVideoId.isBlank() || sampleVideoId.startsWith("local_")) return@withContext
+        if (cachedVisitorData != null) return@withContext
+        ensureVisitorData(sampleVideoId, forceRefresh = false)
+    }
+
+    private suspend fun resolveStreamsCached(videoId: String): ResolvedStreams? {
+        val now = System.currentTimeMillis()
+        val cachedEntry = resolvedStreamCache[videoId]
+        if (cachedEntry != null && cachedEntry.expiresAtMs > now) {
+            return cachedEntry.streams
+        }
+        val resolved = resolveStreams(videoId, forceRefreshVisitor = false)
+            ?: resolveStreams(videoId, forceRefreshVisitor = true)
+            ?: return null
+        if (resolvedStreamCache.size >= 32) {
+            resolvedStreamCache.keys.firstOrNull()?.let { resolvedStreamCache.remove(it) }
+        }
+        resolvedStreamCache[videoId] = CachedStreamEntry(
+            streams = resolved,
+            expiresAtMs = now + 15L * 60L * 1000L
+        )
+        return resolved
+    }
+
+    /**
+     * Extracts audio stream URL and downloads it in parallel chunks into cacheDir.
+     * Invokes [onStreamResolved] immediately once a working stream URL is probed (before chunk download finishes),
+     * and deduplicates concurrent cache downloads for the same [videoId].
+     */
+    suspend fun getOrDownloadCache(
+        videoId: String,
+        onStreamResolved: ((StreamTarget) -> Unit)? = null
+    ): File? = withContext(Dispatchers.IO) {
         getCachedFile(videoId)?.let { return@withContext it }
         if (videoId.isBlank() || videoId.startsWith("local_")) return@withContext null
 
-        val resolved = resolveStreams(videoId, forceRefreshVisitor = false)
-            ?: resolveStreams(videoId, forceRefreshVisitor = true)
-            ?: return@withContext null
-
-        val streamInfo = resolved.audioStudioCache ?: resolved.audioHigh ?: resolved.audioLow ?: return@withContext null
-
-        if (!cacheDir.exists()) {
-            cacheDir.mkdirs()
+        inFlightCacheDownloads[videoId]?.let { existing ->
+            resolvedStreamCache[videoId]?.takeIf { it.expiresAtMs > System.currentTimeMillis() }?.streams?.let { s ->
+                val target = s.audioStudioCache ?: s.audioHigh ?: s.audioLow
+                if (target != null) onStreamResolved?.invoke(target)
+            }
+            return@withContext existing.await()
         }
-        val targetFile = File(cacheDir, "$videoId.${streamInfo.ext}")
-        val tmpFile = File(cacheDir, "$videoId.${streamInfo.ext}.tmp")
-        if (tmpFile.exists()) tmpFile.delete()
 
+        val myDeferred = CompletableDeferred<File?>()
+        val racer = inFlightCacheDownloads.putIfAbsent(videoId, myDeferred)
+        if (racer != null) {
+            resolvedStreamCache[videoId]?.takeIf { it.expiresAtMs > System.currentTimeMillis() }?.streams?.let { s ->
+                val target = s.audioStudioCache ?: s.audioHigh ?: s.audioLow
+                if (target != null) onStreamResolved?.invoke(target)
+            }
+            return@withContext racer.await()
+        }
+
+        var tmpFile: File? = null
         try {
+            val resolved = resolveStreamsCached(videoId) ?: return@withContext null
+            val streamInfo = resolved.audioStudioCache ?: resolved.audioHigh ?: resolved.audioLow
+                ?: return@withContext null
+            onStreamResolved?.invoke(streamInfo)
+
+            if (!cacheDir.exists()) {
+                cacheDir.mkdirs()
+            }
+            val targetFile = File(cacheDir, "$videoId.${streamInfo.ext}")
+            tmpFile = File(cacheDir, "$videoId.${streamInfo.ext}.tmp")
+            if (tmpFile.exists()) tmpFile.delete()
+
             val success = downloadTargetToFile(streamInfo, tmpFile) { _, _, _ -> }
             if (success && tmpFile.exists() && tmpFile.length() > 16_384L) {
                 if (targetFile.exists()) targetFile.delete()
                 if (tmpFile.renameTo(targetFile)) {
                     enforceCacheLimit()
+                    myDeferred.complete(targetFile)
                     return@withContext targetFile
                 }
             }
+            null
         } catch (e: CancellationException) {
-            tmpFile.delete()
+            tmpFile?.delete()
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Cache download failed for $videoId: ${e.message}")
+            null
+        } finally {
+            tmpFile?.let { if (it.exists()) it.delete() }
+            inFlightCacheDownloads.remove(videoId, myDeferred)
+            if (!myDeferred.isCompleted) {
+                myDeferred.complete(null)
+            }
         }
+    }
 
-        tmpFile.delete()
-        null
+    suspend fun prefetchCache(videoId: String): File? {
+        return getOrDownloadCache(videoId)
     }
 
     /**

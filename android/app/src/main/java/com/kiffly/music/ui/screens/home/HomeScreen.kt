@@ -279,6 +279,24 @@ fun HomeScreen(
                                         )
                                     }
                                 }
+                                if (searchQuery.isNotBlank()) {
+                                    IconButton(
+                                        onClick = {
+                                            viewModel.submitSearch()
+                                            focusManager.clearFocus()
+                                        },
+                                        modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
+                                            role = Role.Button
+                                            contentDescription = "Konfirmasi penelusuran"
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Search,
+                                            contentDescription = null,
+                                            tint = PrimaryPurple
+                                        )
+                                    }
+                                }
                                 IconButton(
                                     onClick = launchVoiceSearch,
                                     modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
