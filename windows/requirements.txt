@@ -1,0 +1,9 @@
+wxPython>=4.2.0
+python-mpv>=1.0.5
+yt-dlp>=2026.0.0
+httpx>=0.27.0
+accessible-output2>=0.17
+mutagen>=1.47.0
+pywebview>=6.0
+pyinstaller>=6.0
+pytest>=8.0.0

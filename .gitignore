@@ -25,3 +25,10 @@ backend/app/__pycache__/
 *.pyo
 .venv/
 venv/
+windows/.venv/
+windows/bin/
+windows/build/
+windows/dist/
+windows/.pytest_cache/
+windows/local_secrets.json
+.pytest_cache/
