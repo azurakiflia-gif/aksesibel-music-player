@@ -35,6 +35,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.stateIn
+import com.google.gson.JsonArray
+import com.google.gson.JsonParser
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -42,15 +44,24 @@ class MusicViewModel(
     val musicRepository: MusicRepository,
     val downloadRepository: DownloadRepository,
     val playbackManager: PlaybackManager,
-    val queueManager: QueueManager
+    val queueManager: QueueManager,
+    private val context: Context? = null
 ) : ViewModel() {
 
     // Search State
+    private val searchPrefs = context?.getSharedPreferences("kiffly_search_history", Context.MODE_PRIVATE)
+
+    private val _isSearchBoxVisible = MutableStateFlow(false)
+    val isSearchBoxVisible: StateFlow<Boolean> = _isSearchBoxVisible.asStateFlow()
+
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
     private val _lastSearchedQuery = MutableStateFlow("")
     val lastSearchedQuery: StateFlow<String> = _lastSearchedQuery.asStateFlow()
+
+    private val _searchHistory = MutableStateFlow<List<String>>(loadSearchHistory())
+    val searchHistory: StateFlow<List<String>> = _searchHistory.asStateFlow()
 
     private val _searchResults = MutableStateFlow<List<Song>>(emptyList())
     val searchResults: StateFlow<List<Song>> = _searchResults.asStateFlow()
@@ -485,6 +496,15 @@ class MusicViewModel(
         }
     }
 
+    fun openSearchBox() {
+        _isSearchBoxVisible.value = true
+    }
+
+    fun closeSearchBox() {
+        _isSearchBoxVisible.value = false
+        clearSearchResults()
+    }
+
     fun onSearchQueryChanged(newQuery: String) {
         _searchQuery.value = newQuery
         searchJob?.cancel()
@@ -503,6 +523,15 @@ class MusicViewModel(
             searchJob?.cancel()
             performSearch(trimmed)
         }
+    }
+
+    fun searchImmediately(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+        searchJob?.cancel()
+        _isSearchBoxVisible.value = true
+        _searchQuery.value = trimmed
+        performSearch(trimmed)
     }
 
     fun clearSearchResults() {
@@ -524,6 +553,9 @@ class MusicViewModel(
             result.onSuccess { list ->
                 _searchResults.value = list
                 _isSearching.value = false
+                if (list.isNotEmpty()) {
+                    recordSearchHistory(trimmed)
+                }
                 // Automatically wipe edit box text once music results are found
                 if (list.isNotEmpty() && _searchQuery.value.trim().equals(trimmed, ignoreCase = true)) {
                     _searchQuery.value = ""
@@ -533,6 +565,37 @@ class MusicViewModel(
                 _searchError.value = err.message ?: "Tidak ada lagu yang ditemukan"
                 _isSearching.value = false
             }
+        }
+    }
+
+    private fun loadSearchHistory(): List<String> {
+        return deserializeSearchHistory(searchPrefs?.getString(PREF_KEY_SEARCH_HISTORY, null))
+    }
+
+    private fun saveSearchHistory(items: List<String>) {
+        searchPrefs?.edit()?.putString(PREF_KEY_SEARCH_HISTORY, serializeSearchHistory(items))?.apply()
+    }
+
+    private fun recordSearchHistory(query: String) {
+        val updated = updateSearchHistoryList(_searchHistory.value, query)
+        if (updated != _searchHistory.value) {
+            _searchHistory.value = updated
+            saveSearchHistory(updated)
+        }
+    }
+
+    fun removeSearchHistoryItem(query: String) {
+        val updated = removeSearchHistoryEntry(_searchHistory.value, query)
+        if (updated != _searchHistory.value) {
+            _searchHistory.value = updated
+            saveSearchHistory(updated)
+        }
+    }
+
+    fun clearSearchHistory() {
+        if (_searchHistory.value.isNotEmpty()) {
+            _searchHistory.value = emptyList()
+            searchPrefs?.edit()?.remove(PREF_KEY_SEARCH_HISTORY)?.apply()
         }
     }
 
@@ -1035,6 +1098,56 @@ class MusicViewModel(
     }
 
     companion object {
+        private const val PREF_KEY_SEARCH_HISTORY = "queries"
+        internal const val MAX_SEARCH_HISTORY_ITEMS = 15
+
+        internal fun updateSearchHistoryList(
+            current: List<String>,
+            rawQuery: String,
+            maxItems: Int = MAX_SEARCH_HISTORY_ITEMS
+        ): List<String> {
+            val trimmed = rawQuery.trim()
+            if (trimmed.isBlank()) return current
+            val filtered = current.filterNot { it.equals(trimmed, ignoreCase = true) }
+            return (listOf(trimmed) + filtered).take(maxItems.coerceAtLeast(1))
+        }
+
+        internal fun removeSearchHistoryEntry(
+            current: List<String>,
+            query: String
+        ): List<String> {
+            val trimmed = query.trim()
+            if (trimmed.isBlank()) return current
+            return current.filterNot { it.equals(trimmed, ignoreCase = true) }
+        }
+
+        internal fun serializeSearchHistory(history: List<String>): String {
+            val arr = JsonArray()
+            history.forEach { arr.add(it) }
+            return arr.toString()
+        }
+
+        internal fun deserializeSearchHistory(raw: String?): List<String> {
+            if (raw.isNullOrBlank()) return emptyList()
+            return try {
+                val parsed = JsonParser().parse(raw)
+                if (!parsed.isJsonArray) return emptyList()
+                val arr = parsed.asJsonArray
+                val result = ArrayList<String>(arr.size())
+                for (el in arr) {
+                    if (!el.isJsonPrimitive) continue
+                    val item = el.asString.trim()
+                    if (item.isNotBlank() && result.none { it.equals(item, ignoreCase = true) }) {
+                        result.add(item)
+                    }
+                    if (result.size >= MAX_SEARCH_HISTORY_ITEMS) break
+                }
+                result
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
         internal fun selectRefreshedRecommendations(
             previousSongs: List<Song>,
             incomingSongs: List<Song>,
@@ -1365,7 +1478,8 @@ class MusicViewModelFactory(
     private val musicRepository: MusicRepository,
     private val downloadRepository: DownloadRepository,
     private val playbackManager: PlaybackManager,
-    private val queueManager: QueueManager
+    private val queueManager: QueueManager,
+    private val context: Context? = null
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -1373,7 +1487,8 @@ class MusicViewModelFactory(
             musicRepository,
             downloadRepository,
             playbackManager,
-            queueManager
+            queueManager,
+            context
         ) as T
     }
 }

@@ -4,8 +4,14 @@ import android.app.Activity
 import android.content.Intent
 import android.speech.RecognizerIntent
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +36,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -39,18 +47,23 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -62,6 +75,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kiffly.music.ui.components.SongItemRow
@@ -91,8 +105,10 @@ fun HomeScreen(
     val isLoadingMoreRecs by viewModel.isLoadingMoreRecommendations.collectAsState()
     val currentSong by viewModel.currentSong.collectAsState()
 
+    val isSearchBoxVisible by viewModel.isSearchBoxVisible.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val lastSearchedQuery by viewModel.lastSearchedQuery.collectAsState()
+    val searchHistory by viewModel.searchHistory.collectAsState()
     val searchResults by viewModel.searchResults.collectAsState()
     val isSearching by viewModel.isSearching.collectAsState()
     val searchError by viewModel.searchError.collectAsState()
@@ -101,8 +117,21 @@ fun HomeScreen(
     val focusManager = LocalFocusManager.current
     val listState = rememberLazyListState()
     val screenReaderEnabled = LocalScreenReaderEnabled.current
+    val searchFocusRequester = remember { FocusRequester() }
 
     val showSearchSection = isSearching || searchError != null || searchResults.isNotEmpty()
+    val searchBoxShown = isSearchBoxVisible || showSearchSection
+
+    LaunchedEffect(isSearchBoxVisible) {
+        if (isSearchBoxVisible && !showSearchSection) {
+            runCatching { searchFocusRequester.requestFocus() }
+        }
+    }
+
+    BackHandler(enabled = searchBoxShown) {
+        focusManager.clearFocus()
+        viewModel.closeSearchBox()
+    }
 
     // Automatically load fresh recommendations when scrolled to the bottom of HomeScreen
     LaunchedEffect(listState, showSearchSection, recommendations.size) {
@@ -126,7 +155,7 @@ fun HomeScreen(
             val spokenMatches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
             val spokenQuery = spokenMatches?.firstOrNull()
             if (!spokenQuery.isNullOrBlank()) {
-                viewModel.performSearch(spokenQuery)
+                viewModel.searchImmediately(spokenQuery)
             }
         }
     }
@@ -164,7 +193,7 @@ fun HomeScreen(
             .padding(horizontal = 16.dp),
         contentPadding = PaddingValues(top = 16.dp, bottom = 90.dp)
     ) {
-        // App Title, Greeting Header & Integrated Search Box (no genre chips underneath)
+        // App Title, Greeting Header & Top-Right Search Trigger + Expandable Search Box
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -188,75 +217,224 @@ fun HomeScreen(
                         modifier = Modifier.talkBackHeading(screenReaderEnabled)
                     )
                 }
+
+                IconButton(
+                    onClick = {
+                        if (searchBoxShown) {
+                            focusManager.clearFocus()
+                            viewModel.closeSearchBox()
+                        } else {
+                            viewModel.openSearchBox()
+                        }
+                    },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .talkBackSemantics(screenReaderEnabled) {
+                            role = Role.Button
+                            contentDescription = if (searchBoxShown) "Tutup pencarian" else "Telusuri"
+                        }
+                ) {
+                    Icon(
+                        imageVector = if (searchBoxShown) Icons.Default.Close else Icons.Default.Search,
+                        contentDescription = null,
+                        tint = CyanAccent,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            AnimatedVisibility(
+                visible = searchBoxShown,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Spacer(modifier = Modifier.height(14.dp))
 
-            // Kotak Pencarian di Beranda (teks otomatis terhapus bersih setelah musik ditemukan)
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { viewModel.onSearchQueryChanged(it) },
-                placeholder = { Text("Cari lagu atau artis", color = TextMuted) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = null,
-                        tint = TextSecondary
-                    )
-                },
-                trailingIcon = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(
-                                onClick = { viewModel.onSearchQueryChanged("") },
-                                modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
-                                    contentDescription = "Hapus"
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = null,
-                                    tint = TextSecondary
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = launchVoiceSearch,
-                            modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
-                                contentDescription = "Pencarian suara"
-                            }
-                        ) {
+                    // Kotak Pencarian di Beranda (penelusuran suara muncul setelah kotak edit tampil)
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { viewModel.onSearchQueryChanged(it) },
+                        placeholder = { Text("Cari lagu atau artis", color = TextMuted) },
+                        leadingIcon = {
                             Icon(
-                                imageVector = Icons.Default.Mic,
+                                imageVector = Icons.Default.Search,
                                 contentDescription = null,
-                                tint = CyanAccent
+                                tint = TextSecondary
                             )
+                        },
+                        trailingIcon = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = { viewModel.onSearchQueryChanged("") },
+                                        modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
+                                            contentDescription = "Hapus"
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = null,
+                                            tint = TextSecondary
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = launchVoiceSearch,
+                                    modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
+                                        contentDescription = "Pencarian suara"
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Mic,
+                                        contentDescription = null,
+                                        tint = CyanAccent
+                                    )
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(
+                            onSearch = {
+                                viewModel.submitSearch()
+                                focusManager.clearFocus()
+                            }
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = DarkSurfaceElevated,
+                            unfocusedContainerColor = DarkSurfaceElevated,
+                            focusedBorderColor = PrimaryPurple,
+                            unfocusedBorderColor = Color.Transparent,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(searchFocusRequester)
+                            .talkBackSemantics(screenReaderEnabled) {
+                                contentDescription = "Cari lagu"
+                            }
+                    )
+
+                    if (!showSearchSection && searchHistory.isNotEmpty()) {
+                        val trimmedInput = searchQuery.trim()
+                        val filteredHistory = remember(searchHistory, trimmedInput) {
+                            if (trimmedInput.isEmpty()) {
+                                searchHistory
+                            } else {
+                                searchHistory.filter { it.contains(trimmedInput, ignoreCase = true) }
+                            }
+                        }
+                        if (filteredHistory.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Card(
+                                shape = RoundedCornerShape(14.dp),
+                                colors = CardDefaults.cardColors(containerColor = DarkSurfaceElevated),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Riwayat Pencarian",
+                                            color = CyanAccent,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.talkBackHeading(screenReaderEnabled)
+                                        )
+                                        TextButton(
+                                            onClick = { viewModel.clearSearchHistory() },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                            modifier = Modifier.talkBackSemantics(screenReaderEnabled) {
+                                                role = Role.Button
+                                                contentDescription = "Bersihkan riwayat pencarian"
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.DeleteSweep,
+                                                contentDescription = null,
+                                                tint = TextSecondary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = "Bersihkan",
+                                                color = TextSecondary,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+
+                                    HorizontalDivider(color = TextMuted.copy(alpha = 0.2f))
+
+                                    filteredHistory.forEachIndexed { index, historyItem ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable(role = talkBackRole(screenReaderEnabled)) {
+                                                    focusManager.clearFocus()
+                                                    viewModel.searchImmediately(historyItem)
+                                                }
+                                                .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
+                                                .talkBackSemantics(screenReaderEnabled) {
+                                                    role = Role.Button
+                                                    contentDescription = "Cari ulang $historyItem"
+                                                },
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.History,
+                                                contentDescription = null,
+                                                tint = TextSecondary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Text(
+                                                text = historyItem,
+                                                color = TextPrimary,
+                                                fontSize = 14.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            IconButton(
+                                                onClick = { viewModel.removeSearchHistoryItem(historyItem) },
+                                                modifier = Modifier
+                                                    .size(40.dp)
+                                                    .talkBackSemantics(screenReaderEnabled) {
+                                                        role = Role.Button
+                                                        contentDescription = "Hapus $historyItem dari riwayat"
+                                                    }
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Close,
+                                                    contentDescription = null,
+                                                    tint = TextMuted,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                        if (index < filteredHistory.lastIndex) {
+                                            HorizontalDivider(
+                                                color = TextMuted.copy(alpha = 0.1f),
+                                                modifier = Modifier.padding(horizontal = 14.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
-                },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(
-                    onSearch = {
-                        viewModel.submitSearch()
-                        focusManager.clearFocus()
-                    }
-                ),
-                shape = RoundedCornerShape(14.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = DarkSurfaceElevated,
-                    unfocusedContainerColor = DarkSurfaceElevated,
-                    focusedBorderColor = PrimaryPurple,
-                    unfocusedBorderColor = Color.Transparent,
-                    focusedTextColor = TextPrimary,
-                    unfocusedTextColor = TextPrimary
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .talkBackSemantics(screenReaderEnabled) {
-                        contentDescription = "Cari lagu"
-                    }
-            )
+                }
+            }
 
             Spacer(modifier = Modifier.height(16.dp))
         }
@@ -311,7 +489,10 @@ fun HomeScreen(
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
-                                .clickable(role = talkBackRole(screenReaderEnabled)) { viewModel.clearSearchResults() }
+                                .clickable(role = talkBackRole(screenReaderEnabled)) {
+                                    focusManager.clearFocus()
+                                    viewModel.closeSearchBox()
+                                }
                                 .talkBackSemantics(screenReaderEnabled) {
                                     role = Role.Button
                                     contentDescription = "Kembali ke rekomendasi"
@@ -351,7 +532,10 @@ fun HomeScreen(
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
                                 modifier = Modifier
-                                    .clickable(role = talkBackRole(screenReaderEnabled)) { viewModel.clearSearchResults() }
+                                    .clickable(role = talkBackRole(screenReaderEnabled)) {
+                                    focusManager.clearFocus()
+                                    viewModel.closeSearchBox()
+                                }
                                     .talkBackSemantics(screenReaderEnabled) {
                                         role = Role.Button
                                         contentDescription = "Tutup hasil pencarian"

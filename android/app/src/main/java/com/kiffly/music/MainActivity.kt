@@ -48,7 +48,8 @@ class MainActivity : ComponentActivity() {
                 app.musicRepository,
                 app.downloadRepository,
                 app.playbackManager,
-                app.queueManager
+                app.queueManager,
+                app.applicationContext
             )
         }
 
