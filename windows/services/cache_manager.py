@@ -15,7 +15,7 @@ logger = logging.getLogger("kiffly.cache_manager")
 MAX_CACHE_BYTES = 150 * 1024 * 1024
 MIN_VALID_CACHE_BYTES = 16_384
 DEFAULT_CHUNK_BYTES = 1024 * 1024  # 1 MB per HTTP Range request
-DEFAULT_PARALLEL_WORKERS = 4
+DEFAULT_PARALLEL_WORKERS = 2
 CONTENT_RANGE_RE = re.compile(r"bytes\s+(\d+)-(\d+)/(\d+|\*)")
 
 
@@ -63,7 +63,7 @@ class AudioCacheManager:
         self._lock = threading.RLock()
         self._active_downloads: Dict[str, concurrent.futures.Future] = {}
         self._executor = concurrent.futures.ThreadPoolExecutor(
-            max_workers=2, thread_name_prefix="audio_cache"
+            max_workers=1, thread_name_prefix="audio_cache"
         )
         self._stop_event = threading.Event()
 

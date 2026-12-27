@@ -114,6 +114,9 @@ class MpvPlayerEngine:
         self._video_wid: Optional[int] = None
         self._play_call_seq = 0
         self._started_seq = 0
+        self._last_af_chain: Optional[str] = None
+        self._last_pos_emit: float = -1.0
+        self._last_pos_int: int = -1
 
     def set_video_window_id(self, wid: Optional[int]) -> None:
         """Sets the embedded native HWND for libmpv video rendering inside MainFrame."""
@@ -146,11 +149,19 @@ class MpvPlayerEngine:
             audio_display="no",
             keep_open="no",
             volume=100,
+            audio_buffer=0.5,
+            audio_stream_silence="yes",
+            gapless_audio="yes",
             cache="yes",
-            demuxer_max_bytes="32M",
-            demuxer_max_back_bytes="16M",
-            network_timeout=15,
-            stream_lavf_o="reconnect=1,reconnect_streamed=1,reconnect_delay_max=5",
+            cache_secs=120,
+            cache_pause="yes",
+            cache_pause_initial="yes",
+            cache_pause_wait=1.5,
+            demuxer_max_bytes="64M",
+            demuxer_max_back_bytes="24M",
+            demuxer_readahead_secs=60,
+            network_timeout=20,
+            stream_lavf_o="reconnect=1,reconnect_streamed=1,reconnect_at_eof=1,reconnect_delay_max=5",
         )
         if self._video_wid:
             mpv_kwargs["wid"] = str(self._video_wid)
@@ -159,9 +170,14 @@ class MpvPlayerEngine:
         @player.property_observer("time-pos")
         def _on_time(_name, value):
             if value is not None:
-                self._current_position = max(0.0, float(value))
-                if self._on_position_update:
-                    self._on_position_update(self._current_position, self._duration)
+                pos = max(0.0, float(value))
+                self._current_position = pos
+                pos_int = int(pos)
+                if pos_int != self._last_pos_int or abs(pos - self._last_pos_emit) >= 0.45:
+                    self._last_pos_int = pos_int
+                    self._last_pos_emit = pos
+                    if self._on_position_update:
+                        self._on_position_update(pos, self._duration)
 
         @player.property_observer("duration")
         def _on_dur(_name, value):
@@ -261,6 +277,8 @@ class MpvPlayerEngine:
             player.pause = False
             player.start = max(0.0, float(start_seconds))
             self._current_position = max(0.0, float(start_seconds))
+            self._last_pos_emit = -1.0
+            self._last_pos_int = -1
             self._duration = 0.0
             self._has_media = True
             self._is_playing = True
@@ -281,11 +299,12 @@ class MpvPlayerEngine:
             pitch_semitones=pitch_semitones,
         )
         with self._lock:
-            if self._mpv is not None:
+            if self._mpv is not None and chain != self._last_af_chain:
                 try:
                     # Keep OS/WASAPI mixer at 100%; volume scaling is strictly internal DSP
                     self._mpv.volume = 100
                     self._mpv.af = chain
+                    self._last_af_chain = chain
                 except Exception as exc:
                     logger.warning("Failed setting mpv af=%r: %s", chain, exc)
         return chain

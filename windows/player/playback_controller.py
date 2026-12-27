@@ -141,7 +141,8 @@ class PlaybackController:
 
         with self._lock:
             self._cancel_cache_timer()
-            timer = threading.Timer(1.5, _run)
+            # Give mpv 5 seconds of uncontested bandwidth to fill its 60s readahead buffer first
+            timer = threading.Timer(5.0, _run)
             timer.daemon = True
             self._cache_timer = timer
             timer.start()
@@ -249,7 +250,7 @@ class PlaybackController:
         upcoming = QueueManager.select_upcoming_prefetch_ids(
             self.queue.queue,
             self.queue.current_index,
-            limit=2,
+            limit=1,
         )
         for vid in upcoming:
             self.youtube.ensure_cached_async(vid)

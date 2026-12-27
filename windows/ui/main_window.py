@@ -236,6 +236,7 @@ class MainFrame(wx.Frame):
         self._is_seeking = False
         self._settings_dialog: Optional[SettingsDialog] = None
         self._active_download_dlg: Optional[DownloadProgressDialog] = None
+        self._dsp_slider_timer: Optional[wx.CallLater] = None
         self._is_video_fullscreen = False
         self._search_was_shown = False
 
@@ -716,7 +717,7 @@ class MainFrame(wx.Frame):
         )
         self.volume_slider.SetBackgroundColour(CARD_BG)
         self.volume_slider.SetName("Volume aplikasi 0 sampai 200 persen")
-        self.volume_slider.Bind(wx.EVT_SLIDER, lambda e: self.controller.set_volume_percent(e.GetInt()))
+        self.volume_slider.Bind(wx.EVT_SLIDER, lambda e: self._on_volume_slider(e.GetInt()))
 
         self.btn_vol_up = wx.Button(transport_panel, label="+10%", size=(52, 28), style=wx.BORDER_NONE)
         self.btn_vol_up.SetName("Naikkan volume aplikasi 10 persen (Ctrl+Panah Atas)")
@@ -743,7 +744,7 @@ class MainFrame(wx.Frame):
         )
         self.pitch_slider.SetBackgroundColour(CARD_BG)
         self.pitch_slider.SetName("Penggeser atur nada musik")
-        self.pitch_slider.Bind(wx.EVT_SLIDER, lambda e: self.controller.set_pitch_semitones(e.GetInt() / 2.0))
+        self.pitch_slider.Bind(wx.EVT_SLIDER, lambda e: self._on_pitch_slider(e.GetInt()))
 
         self.btn_pitch_up = wx.Button(transport_panel, label="+0.5", size=(50, 28), style=wx.BORDER_NONE)
         self.btn_pitch_up.SetName("Naikkan nada setengah semitone (Ctrl+Shift+Panah Atas)")
@@ -1525,12 +1526,47 @@ class MainFrame(wx.Frame):
             if announce:
                 self.controller.announcer.announce("Layar penuh dimatikan, kembali ke ukuran normal.")
 
+    def _on_volume_slider(self, pct: int) -> None:
+        self.volume_val_lbl.SetLabel(f"{pct}%")
+        self._schedule_dsp_commit(volume=pct)
+
+    def _on_pitch_slider(self, steps: int) -> None:
+        st = steps / 2.0
+        self.pitch_val_lbl.SetLabel(f"{st:+.1f} st")
+        self._schedule_dsp_commit(pitch=st)
+
+    def _schedule_dsp_commit(self, volume: Optional[int] = None, pitch: Optional[float] = None) -> None:
+        if self._dsp_slider_timer is not None:
+            try:
+                self._dsp_slider_timer.Stop()
+            except Exception:
+                pass
+            self._dsp_slider_timer = None
+
+        def _commit() -> None:
+            self._dsp_slider_timer = None
+            if not self:
+                return
+            if volume is not None:
+                self.controller.set_volume_percent(volume)
+            if pitch is not None:
+                self.controller.set_pitch_semitones(pitch)
+
+        self._dsp_slider_timer = wx.CallLater(80, _commit)
+
     def _refresh_dsp_ui(self) -> None:
         s = self.controller.config.settings
-        self.volume_slider.SetValue(s.volume_percent)
-        self.volume_val_lbl.SetLabel(f"{s.volume_percent}%")
-        self.pitch_slider.SetValue(int(round(s.pitch_semitones * 2)))
-        self.pitch_val_lbl.SetLabel(f"{s.pitch_semitones:+.1f} st")
+        if self.volume_slider.GetValue() != s.volume_percent:
+            self.volume_slider.SetValue(s.volume_percent)
+        v_txt = f"{s.volume_percent}%"
+        if self.volume_val_lbl.GetLabel() != v_txt:
+            self.volume_val_lbl.SetLabel(v_txt)
+        p_val = int(round(s.pitch_semitones * 2))
+        if self.pitch_slider.GetValue() != p_val:
+            self.pitch_slider.SetValue(p_val)
+        p_txt = f"{s.pitch_semitones:+.1f} st"
+        if self.pitch_val_lbl.GetLabel() != p_txt:
+            self.pitch_val_lbl.SetLabel(p_txt)
 
     def _refresh_transport_ui(self) -> None:
         song = self.controller.queue.current_song
@@ -1578,10 +1614,13 @@ class MainFrame(wx.Frame):
 
     def _refresh_position_ui(self, pos_sec: float, dur_sec: float) -> None:
         total = dur_sec or (self.controller.queue.current_song.duration_seconds if self.controller.queue.current_song else 0)
-        self.time_lbl.SetLabel(f"{format_duration(pos_sec)} / {format_duration(total)}")
+        new_label = f"{format_duration(pos_sec)} / {format_duration(total)}"
+        if self.time_lbl.GetLabel() != new_label:
+            self.time_lbl.SetLabel(new_label)
         if not self._is_seeking and total > 0:
             val = max(0, min(1000, int((pos_sec / total) * 1000)))
-            self.seek_slider.SetValue(val)
+            if self.seek_slider.GetValue() != val:
+                self.seek_slider.SetValue(val)
 
     def _on_song_list_key(self, event: wx.KeyEvent, activate_cb) -> None:
         if event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):

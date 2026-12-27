@@ -57,3 +57,35 @@ def test_dsp_filter_chain_builders():
     assert "rubberband=" in chain
     assert "equalizer=f=60" in chain
     assert "alimiter=" in chain
+
+
+def test_mpv_engine_skips_redundant_af_updates_and_uses_gentle_cache_workers():
+    from windows.player.mpv_engine import MpvPlayerEngine
+    from windows.services.cache_manager import DEFAULT_PARALLEL_WORKERS
+
+    class _FakeMpv:
+        def __init__(self):
+            self.af_assignments = []
+            self.volume = 100
+            self._af = ""
+
+        @property
+        def af(self):
+            return self._af
+
+        @af.setter
+        def af(self, val):
+            self._af = val
+            self.af_assignments.append(val)
+
+    eng = MpvPlayerEngine()
+    fake = _FakeMpv()
+    eng._mpv = fake
+
+    eng.apply_dsp(eq_enabled=False, bands_db=[0, 0, 0, 0, 0], volume_percent=120, pitch_semitones=0.0)
+    eng.apply_dsp(eq_enabled=False, bands_db=[0, 0, 0, 0, 0], volume_percent=120, pitch_semitones=0.0)
+    assert len(fake.af_assignments) == 1
+
+    eng.apply_dsp(eq_enabled=False, bands_db=[0, 0, 0, 0, 0], volume_percent=140, pitch_semitones=0.0)
+    assert len(fake.af_assignments) == 2
+    assert DEFAULT_PARALLEL_WORKERS <= 2
