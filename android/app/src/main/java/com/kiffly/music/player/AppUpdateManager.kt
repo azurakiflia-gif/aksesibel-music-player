@@ -93,7 +93,7 @@ object AppUpdateManager {
                         val rel = arr.optJSONObject(i) ?: continue
                         if (rel.optBoolean("draft", false) || rel.optBoolean("prerelease", false)) continue
                         val tag = rel.optString("tag_name", "").trim()
-                        if (tag.isBlank()) continue
+                        if (tag.isBlank() || tag.startsWith("win-", ignoreCase = true)) continue
                         val ver = tag.removePrefix("v").removePrefix("V").trim()
                         if (!isNewerVersion(ver, currentVersion)) continue
 
@@ -140,7 +140,7 @@ object AppUpdateManager {
 
             val json = JSONObject(body)
             val tagName = json.optString("tag_name", "").trim()
-            if (tagName.isBlank()) {
+            if (tagName.isBlank() || tagName.startsWith("win-", ignoreCase = true)) {
                 return@withContext UpdateCheckResult.UpToDate
             }
 
