@@ -1421,6 +1421,40 @@ class MainFrame(wx.Frame):
 
     def _download_and_run_windows_update(self, info: WindowsUpdateInfo) -> None:
         self._show_status_message(f"Mengunduh pembaruan v{info.version_name}...")
+        progress_dlg = wx.ProgressDialog(
+            "Mengunduh Pembaruan Windows",
+            f"Mengunduh Aksesibel Music Player v{info.version_name}...",
+            maximum=100,
+            parent=self,
+            style=wx.PD_APP_MODAL | wx.PD_AUTO_HIDE | wx.PD_ELAPSED_TIME | wx.PD_REMAINING_TIME,
+        )
+        progress_dlg.Show()
+
+        def on_progress(pct: int) -> None:
+            clamped = max(0, min(100, int(pct)))
+            self._show_status_message(f"Mengunduh pembaruan: {clamped}%")
+            if progress_dlg:
+                try:
+                    progress_dlg.Update(clamped, f"Mengunduh pembaruan v{info.version_name}: {clamped}%")
+                except Exception:
+                    pass
+
+        def on_done(path: Path) -> None:
+            if progress_dlg:
+                try:
+                    progress_dlg.Destroy()
+                except Exception:
+                    pass
+            self._launch_windows_installer(path)
+
+        def on_error(err: str) -> None:
+            if progress_dlg:
+                try:
+                    progress_dlg.Destroy()
+                except Exception:
+                    pass
+            self._show_status_message(f"Gagal mengunduh pembaruan: {err}")
+            wx.MessageBox(f"Gagal mengunduh pembaruan:\n{err}", "Pembaruan Windows", wx.OK | wx.ICON_ERROR)
 
         def worker() -> None:
             try:
@@ -1429,13 +1463,11 @@ class MainFrame(wx.Frame):
                 path = download_windows_installer(
                     info,
                     default_app_data_dir() / "updates",
-                    on_progress=lambda pct: wx.CallAfter(
-                        self._show_status_message, f"Mengunduh pembaruan: {pct}%"
-                    ),
+                    on_progress=lambda pct: wx.CallAfter(on_progress, pct),
                 )
-                wx.CallAfter(self._launch_windows_installer, path)
+                wx.CallAfter(on_done, path)
             except Exception as exc:
-                wx.CallAfter(self._show_status_message, f"Gagal mengunduh pembaruan: {exc}")
+                wx.CallAfter(on_error, str(exc))
 
         threading.Thread(target=worker, daemon=True).start()
 
