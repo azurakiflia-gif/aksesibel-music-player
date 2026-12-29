@@ -7,7 +7,7 @@ from typing import Callable, List, Optional
 
 import httpx
 
-APP_VERSION_WINDOWS = "1.0.0"
+APP_VERSION_WINDOWS = "1.0.2"
 GITHUB_RELEASES_API = "https://api.github.com/repos/azurakiflia-gif/aksesibel-music-player/releases?per_page=15"
 WINDOWS_TAG_PREFIX = "win-v"
 
