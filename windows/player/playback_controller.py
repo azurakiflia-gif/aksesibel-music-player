@@ -35,6 +35,8 @@ class PlaybackController:
         self.youtube_auth = YouTubeAuthManager()
         self.youtube_account = YouTubeAccountService(self.youtube_auth)
         self.youtube = youtube or YouTubeService(account_service=self.youtube_account)
+        if hasattr(self.youtube, "preferred_audio_quality"):
+            self.youtube.preferred_audio_quality = self.config.settings.audio_quality
         self.downloader = DownloadService(self.config, self.storage, self.youtube)
         self.mvsep = MvsepService(self.config, self.youtube)
         self.queue = QueueManager()
@@ -528,6 +530,20 @@ class PlaybackController:
         from windows.core.models import get_download_option
 
         return get_download_option(self.config.settings.download_format)
+
+    def set_audio_quality(self, quality_code: str) -> str:
+        from windows.core.models import get_audio_quality_option
+
+        opt = get_audio_quality_option(quality_code)
+        self.config.settings.audio_quality = opt.code
+        self.config.save()
+        if hasattr(self.youtube, "preferred_audio_quality"):
+            self.youtube.preferred_audio_quality = opt.code
+        if hasattr(self.youtube, "clear_stream_cache"):
+            self.youtube.clear_stream_cache()
+        self.announcer.announce(f"Kualitas pemutaran audio diatur ke {opt.label}")
+        self._notify_state()
+        return opt.code
 
     def open_local_files(self, file_paths) -> List[Song]:
         from windows.services.local_music_scanner import song_from_local_file

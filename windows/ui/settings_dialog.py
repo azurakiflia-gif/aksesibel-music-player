@@ -4,7 +4,7 @@ import wx
 
 from windows.core.config import default_music_download_dir
 from windows.core.i18n import tr
-from windows.core.models import DOWNLOAD_OPTIONS
+from windows.core.models import AUDIO_QUALITY_OPTIONS, DOWNLOAD_OPTIONS
 from windows.player.playback_controller import PlaybackController
 from windows.ui.theme import (
     CARD_ALT_BG,
@@ -34,12 +34,12 @@ class SettingsDialog(wx.Dialog):
         super().__init__(
             parent,
             title=tr(lang, "dlg_settings_title"),
-            size=(660, 520),
+            size=(660, 565),
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         self.controller = controller
         self.SetBackgroundColour(DARK_BG)
-        self.SetMinSize((560, 440))
+        self.SetMinSize((560, 480))
 
         self._build_ui()
         self.refresh_storage_and_cache()
@@ -154,6 +154,25 @@ class SettingsDialog(wx.Dialog):
         pref_hdr.SetFont(make_font(pref_hdr, delta=1, bold=True))
         pref_hdr.SetForegroundColour(CYAN_ACCENT)
         pref_sizer.Add(pref_hdr, 0, wx.LEFT | wx.RIGHT | wx.TOP, 14)
+
+        qual_row = wx.BoxSizer(wx.HORIZONTAL)
+        qual_lbl = wx.StaticText(pref_card, label=tr(lang, "lbl_audio_quality"))
+        qual_lbl.SetFont(make_font(qual_lbl, bold=True))
+        qual_lbl.SetForegroundColour(TEXT_SECONDARY)
+        self.choice_audio_quality = wx.Choice(
+            pref_card,
+            choices=[tr(lang, f"audio_q_{opt.code}") for opt in AUDIO_QUALITY_OPTIONS],
+        )
+        self.choice_audio_quality.SetName(tr(lang, "lbl_audio_quality").replace("&", "").rstrip(":"))
+        qual_idx = next(
+            (i for i, opt in enumerate(AUDIO_QUALITY_OPTIONS) if opt.code == s.audio_quality),
+            0,
+        )
+        self.choice_audio_quality.SetSelection(qual_idx)
+        self.choice_audio_quality.Bind(wx.EVT_CHOICE, lambda _e: self._on_audio_quality_changed())
+        qual_row.Add(qual_lbl, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 10)
+        qual_row.Add(self.choice_audio_quality, 1, wx.ALIGN_CENTER_VERTICAL)
+        pref_sizer.Add(qual_row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 12)
 
         self.chk_audio_only = wx.CheckBox(pref_card, label=tr(lang, "chk_audio_only"))
         self.chk_audio_only.SetFont(make_font(self.chk_audio_only))
@@ -278,6 +297,11 @@ class SettingsDialog(wx.Dialog):
         idx = self.choice_download_format.GetSelection()
         if 0 <= idx < len(DOWNLOAD_OPTIONS):
             self.controller.set_download_format(DOWNLOAD_OPTIONS[idx].code)
+
+    def _on_audio_quality_changed(self) -> None:
+        idx = self.choice_audio_quality.GetSelection()
+        if 0 <= idx < len(AUDIO_QUALITY_OPTIONS):
+            self.controller.set_audio_quality(AUDIO_QUALITY_OPTIONS[idx].code)
 
     def _register_open_with(self) -> None:
         from windows.services.file_association import register_windows_file_associations

@@ -96,6 +96,15 @@ def test_settings_dialog_minimal_and_download_cache_only(tmp_path):
         dlg._on_download_format_changed()
         assert ctrl.config.settings.download_format == "mp3_320"
         assert ctrl.get_preferred_download_option().code == "mp3_320"
+
+        # Audio playback quality selector exists and updates settings + YouTubeService
+        assert hasattr(dlg, "choice_audio_quality")
+        assert dlg.choice_audio_quality.GetCount() == 4
+        dlg.choice_audio_quality.SetSelection(3)  # low
+        dlg._on_audio_quality_changed()
+        assert ctrl.config.settings.audio_quality == "low"
+        assert ctrl.youtube.preferred_audio_quality == "low"
+        assert any("Kualitas pemutaran audio diatur ke" in m for m in announcer.messages)
         assert hasattr(dlg, "cache_status_txt")
         assert hasattr(dlg, "btn_clear_cache")
         assert "2 file" in dlg.cache_status_txt.GetValue()
@@ -459,4 +468,101 @@ def test_symbol_buttons_msaa_accessibility_and_language_switch(tmp_path, monkeyp
         assert not prog_dlg  # destroyed automatically when finished
     finally:
         mf.Destroy()
+        ctrl.shutdown()
+
+
+def test_audio_quality_setting_persists_and_filters_streams(tmp_path, monkeypatch):
+    app = wx.App.Get() or wx.App(False)
+    cfg_dir = tmp_path / "cfg"
+    store = ConfigStore(config_dir=cfg_dir)
+    store.settings.audio_quality = "medium"
+    store.save()
+
+    reloaded = ConfigStore(config_dir=cfg_dir)
+    assert reloaded.settings.audio_quality == "medium"
+
+    invalid_store = ConfigStore(config_dir=tmp_path / "cfg_invalid")
+    invalid_store.settings.audio_quality = "nonexistent_quality"
+    invalid_store.save()
+    reloaded_invalid = ConfigStore(config_dir=tmp_path / "cfg_invalid")
+    assert reloaded_invalid.settings.audio_quality == "auto"
+
+    yt = YouTubeService(cache_dir=tmp_path / "cache")
+    announcer = _CapturingAnnouncer()
+    ctrl = PlaybackController(
+        config_store=reloaded,
+        storage=LocalStorage(tmp_path / "app"),
+        youtube=yt,
+        announcer=announcer,
+    )
+    try:
+        # Initial preferred_audio_quality synced from ConfigStore
+        assert yt.preferred_audio_quality == "medium"
+
+        fake_info = {
+            "formats": [
+                {
+                    "format_id": "249",
+                    "url": "https://cdn.example/audio_low.webm",
+                    "ext": "webm",
+                    "vcodec": "none",
+                    "acodec": "opus",
+                    "abr": 55,
+                    "http_headers": {"User-Agent": "TestUA"},
+                },
+                {
+                    "format_id": "140",
+                    "url": "https://cdn.example/audio_med.m4a",
+                    "ext": "m4a",
+                    "vcodec": "none",
+                    "acodec": "mp4a.40.2",
+                    "abr": 128,
+                    "http_headers": {"User-Agent": "TestUA"},
+                },
+                {
+                    "format_id": "251",
+                    "url": "https://cdn.example/audio_high.webm",
+                    "ext": "webm",
+                    "vcodec": "none",
+                    "acodec": "opus",
+                    "abr": 256,
+                    "http_headers": {"User-Agent": "TestUA"},
+                },
+            ]
+        }
+
+        class FakeYDL:
+            def __init__(self, opts):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def extract_info(self, url, download=False):
+                return fake_info
+
+        monkeypatch.setattr("windows.services.youtube_service.yt_dlp.YoutubeDL", FakeYDL)
+        monkeypatch.setattr(YouTubeService, "_probe_stream_url", staticmethod(lambda url, hdrs: True))
+
+        # Medium picks ~128 kbps stream
+        s_med = yt.resolve_stream("q_test", audio_only=True)
+        assert s_med is not None
+        assert s_med.url == "https://cdn.example/audio_med.m4a"
+
+        # Switching quality to low clears stream cache and picks low-bitrate stream
+        ctrl.set_audio_quality("low")
+        assert yt.preferred_audio_quality == "low"
+        s_low = yt.resolve_stream("q_test", audio_only=True)
+        assert s_low is not None
+        assert s_low.url == "https://cdn.example/audio_low.webm"
+
+        # Switching quality to high picks highest-bitrate stream
+        ctrl.set_audio_quality("high")
+        s_high = yt.resolve_stream("q_test", audio_only=True)
+        assert s_high is not None
+        assert s_high.url == "https://cdn.example/audio_high.webm"
+    finally:
         ctrl.shutdown()

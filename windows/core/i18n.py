@@ -106,6 +106,11 @@ _TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "dl_prog_preparing": "Menyiapkan unduhan...",
         "btn_clear_cache": "&Bersihkan Cache",
         "pref_box": "Pemutaran & Aksesibilitas",
+        "lbl_audio_quality": "&Kualitas Pemutaran Audio:",
+        "audio_q_auto": "Otomatis (Standar Stabil)",
+        "audio_q_high": "Tinggi (Kualitas Terbaik / HD)",
+        "audio_q_medium": "Sedang (~128 kbps - Lancar)",
+        "audio_q_low": "Hemat Data (~48-80 kbps)",
         "chk_audio_only": "Default Mode Hanya Audio (Enter = Audio Saja, Alt+Enter = Putar Video)",
         "chk_auto_next": "Putar Otomatis Lagu Berikutnya dalam Antrean",
         "chk_announce": "Umumkan Status & Aksi ke Pembaca Layar (NVDA/JAWS)",
@@ -161,8 +166,8 @@ _TRANSLATIONS: Dict[str, Dict[str, str]] = {
             "- Tekan Ctrl+B (atau Menu Unduh dan Vokal -> Buka File dari Komputer) atau seret (drag & drop) file audio/video (MP3, WAV, FLAC, M4A, OGG, OPUS, AAC, WMA, MP4, MKV, WEBM, MOV, AVI) ke jendela aplikasi.\n"
             "- Klik kanan file musik/video di Windows Explorer -> Open with (Buka dengan) -> pilih Aksesibel Music Player.\n"
             "- Untuk menjadikan pemutar bawaan: buka Pengaturan (Ctrl+O), klik Daftarkan ke Open With lalu Jadikan Pemutar Bawaan Windows untuk memilih Aksesibel Music Player di Default Apps.\n\n"
-            "7. PENGATURAN, UBAH BAHASA & PEMBARUAN APLIKASI\n"
-            "- Ctrl+O (atau Menu Pengaturan -> Pengaturan...): Pilih Jalur Unduhan, pilih Format Unduhan (MP3/M4A/MP4), Reset ke default, Bersihkan Cache audio, atur mode default hanya audio, putar otomatis lagu berikutnya, dan pembaca layar.\n"
+            "7. PENGATURAN, KUALITAS AUDIO, UBAH BAHASA & PEMBARUAN APLIKASI\n"
+            "- Ctrl+O (atau Menu Pengaturan -> Pengaturan...): Pilih Jalur Unduhan, pilih Format Unduhan (MP3/M4A/MP4), atur Kualitas Pemutaran Audio (Otomatis / Tinggi HD / Sedang ~128 kbps / Hemat Data), Reset ke default, Bersihkan Cache audio, atur mode default hanya audio, putar otomatis lagu berikutnya, dan pembaca layar.\n"
             "- Menu Pengaturan -> Ubah Bahasa: Ubah bahasa antarmuka secara langsung antara Bahasa Indonesia, English, dan Bahasa Melayu (Malaysia).\n"
             "- Menu Bantuan: Buka Petunjuk Penggunaan (F1), Cek Pembaruan Windows..., dan Tentang Aksesibel Music Player."
         ),
@@ -257,6 +262,11 @@ _TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "dl_prog_preparing": "Preparing download...",
         "btn_clear_cache": "&Clear Cache",
         "pref_box": "Playback & Accessibility",
+        "lbl_audio_quality": "Playback Audio &Quality:",
+        "audio_q_auto": "Auto (Balanced Stable)",
+        "audio_q_high": "High (Best Quality / HD)",
+        "audio_q_medium": "Medium (~128 kbps - Smooth)",
+        "audio_q_low": "Data Saver (~48-80 kbps)",
         "chk_audio_only": "Default Audio Only Mode (Enter = Audio Only, Alt+Enter = Play Video)",
         "chk_auto_next": "Auto-play Next Track in Queue",
         "chk_announce": "Announce Status & Actions to Screen Reader (NVDA/JAWS)",
@@ -304,8 +314,8 @@ _TRANSLATIONS: Dict[str, Dict[str, str]] = {
             "- Press Ctrl+B (or Download & Vocals -> Open Computer File) or drag & drop local audio/video files (MP3, WAV, FLAC, M4A, OGG, OPUS, AAC, WMA, MP4, MKV, WEBM, MOV, AVI).\n"
             "- Right-click any media file in Windows Explorer -> Open with -> choose Accessible Music Player.\n"
             "- Open Settings (Ctrl+O) -> click Register for Open With and Set as Windows Default Player to assign default extensions in Windows Settings.\n\n"
-            "7. SETTINGS, LANGUAGE & UPDATES\n"
-            "- Ctrl+O (Settings): Pick download folder, choose default download format (MP3/M4A/MP4), reset default path, clear audio cache, toggle audio-only default, auto-next, and screen reader speech.\n"
+            "7. SETTINGS, AUDIO QUALITY, LANGUAGE & UPDATES\n"
+            "- Ctrl+O (Settings): Pick download folder, choose default download format (MP3/M4A/MP4), choose Playback Audio Quality (Auto / High HD / Medium ~128 kbps / Data Saver), reset default path, clear audio cache, toggle audio-only default, auto-next, and screen reader speech.\n"
             "- Settings -> Change Language: Switch between Indonesian, English, and Malay.\n"
             "- Help menu: User Guide (F1), Check Windows Updates..., and About."
         ),
@@ -400,6 +410,11 @@ _TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "dl_prog_preparing": "Menyediakan muat turun...",
         "btn_clear_cache": "&Kosongkan Cache",
         "pref_box": "Main Balik & Kebolehcapaian",
+        "lbl_audio_quality": "&Kualiti Main Balik Audio:",
+        "audio_q_auto": "Automatik (Seimbang Stabil)",
+        "audio_q_high": "Tinggi (Kualiti Terbaik / HD)",
+        "audio_q_medium": "Sederhana (~128 kbps - Lancar)",
+        "audio_q_low": "Jimat Data (~48-80 kbps)",
         "chk_audio_only": "Mod Audio Sahaja Lalai (Enter = Audio Sahaja, Alt+Enter = Main Video)",
         "chk_auto_next": "Main Automatik Lagu Seterusnya dalam Giliran",
         "chk_announce": "Umumkan Status & Tindakan kepada Pembaca Skrin (NVDA/JAWS)",
@@ -438,8 +453,8 @@ _TRANSLATIONS: Dict[str, Dict[str, str]] = {
             "5. FAIL KOMPUTER (OPEN WITH & PEMAIN LALAI)\n"
             "- Tekan Ctrl+B atau seret fail audio/video komputer ke aplikasi, atau klik kanan fail di Windows Explorer -> Open with -> Pemain Muzik Aksesibel.\n"
             "- Buka Tetapan (Ctrl+O) -> klik Daftar ke Open With dan Jadikan Pemain Lalai Windows.\n\n"
-            "6. TETAPAN, BAHASA & KEMAS KINI\n"
-            "- Ctrl+O (Tetapan): Tukar laluan muat turun, pilih format muat turun, tetap semula asal, kosongkan cache, dan pilihan kebolehcapaian.\n"
+            "6. TETAPAN, KUALITI AUDIO, BAHASA & KEMAS KINI\n"
+            "- Ctrl+O (Tetapan): Tukar laluan muat turun, pilih format muat turun, pilih Kualiti Main Balik Audio (Automatik / Tinggi HD / Sederhana ~128 kbps / Jimat Data), tetap semula asal, kosongkan cache, dan pilihan kebolehcapaian.\n"
             "- Tetapan -> Tukar Bahasa: Bahasa Indonesia, English, atau Bahasa Melayu.\n"
             "- Bantuan: Panduan Penggunaan (F1), Semak Kemas Kini Windows..., dan Perihal."
         ),

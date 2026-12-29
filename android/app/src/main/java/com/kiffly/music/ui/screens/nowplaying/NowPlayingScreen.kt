@@ -1010,8 +1010,13 @@ fun NowPlayingScreen(
             },
             onResetForAnother = { viewModel.resetAiSeparation() },
             onDismiss = {
-                if (aiSeparationState !is AiSeparationUiState.Running) {
-                    showAiSepDialog = false
+                showAiSepDialog = false
+                if (aiSeparationState is AiSeparationUiState.Running) {
+                    Toast.makeText(
+                        context,
+                        "Pemisahan vokal tetap berjalan di latar belakang",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             }
         )
@@ -1266,8 +1271,14 @@ private fun AiSeparationDialog(
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(modifier = Modifier.height(14.dp))
-                        Row(modifier = Modifier.fillMaxWidth()) {
-                            Spacer(modifier = Modifier.weight(1f))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(onClick = onDismiss) {
+                                Text("Sembunyikan di Latar Belakang", color = CyanAccent)
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
                             TextButton(onClick = onCancel) {
                                 Text("Batalkan", color = Color(0xFFFF8A80))
                             }

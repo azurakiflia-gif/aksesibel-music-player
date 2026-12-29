@@ -168,9 +168,17 @@ class VocalRemoverDialog(wx.Dialog):
         style_modern_button(self.btn_check_status, fg=TEXT_PRIMARY, bg=ELEVATED_BG)
         self.btn_check_status.Bind(wx.EVT_BUTTON, lambda _e: self.announce_dialog_status())
 
+        self.btn_hide_bg = wx.Button(
+            cfg_card, label="&Sembunyikan di Latar Belakang", size=(-1, 34), style=wx.BORDER_NONE
+        )
+        self.btn_hide_bg.SetName("Sembunyikan jendela dan biarkan pemisahan berjalan di latar belakang (Alt+S)")
+        style_modern_button(self.btn_hide_bg, fg=TEXT_PRIMARY, bg=ELEVATED_BG)
+        self.btn_hide_bg.Bind(wx.EVT_BUTTON, lambda _e: self._hide_to_background())
+
         btn_row.Add(self.btn_start, 0, wx.RIGHT, 8)
         btn_row.Add(self.btn_cancel, 0, wx.RIGHT, 8)
-        btn_row.Add(self.btn_check_status, 0)
+        btn_row.Add(self.btn_check_status, 0, wx.RIGHT, 8)
+        btn_row.Add(self.btn_hide_bg, 0)
         cfg_box.Add(btn_row, 0, wx.LEFT | wx.RIGHT | wx.TOP, 12)
 
         # Separation progress (read-only TextCtrl for screen reader Tab inspection + Gauge)
@@ -595,10 +603,34 @@ class VocalRemoverDialog(wx.Dialog):
         self.controller.announcer.announce(msg)
         return msg
 
-    def _on_close(self, event: wx.CloseEvent) -> None:
+    def close_safely(self) -> None:
         self.controller.remove_state_listener(self._state_cb)
         self.controller.remove_position_listener(self._pos_cb)
         if self._is_running:
             self._cancel_event.set()
             self.controller.mvsep.cancel_job()
-        event.Skip()
+        try:
+            self.Destroy()
+        except Exception:
+            pass
+
+    def _hide_to_background(self) -> None:
+        self.Hide()
+        if self._is_running:
+            self.controller.announcer.announce(
+                "Jendela pemisah vokal disembunyikan. Proses pemisahan tetap berjalan di latar belakang."
+            )
+            parent = self.GetParent()
+            if parent and hasattr(parent, "_show_status_message"):
+                parent._show_status_message("Pemisahan vokal tetap berjalan di latar belakang...")
+        else:
+            self.controller.announcer.announce("Jendela pemisah vokal disembunyikan.")
+
+    def _on_close(self, event: wx.CloseEvent) -> None:
+        if self._is_running:
+            event.Veto()
+            self._hide_to_background()
+            return
+        self.controller.remove_state_listener(self._state_cb)
+        self.controller.remove_position_listener(self._pos_cb)
+        self.Destroy()

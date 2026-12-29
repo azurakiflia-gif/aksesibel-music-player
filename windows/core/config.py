@@ -8,7 +8,13 @@ from pathlib import Path
 from typing import List, Optional
 
 from windows.core.i18n import normalize_language
-from windows.core.models import DEFAULT_DOWNLOAD_FORMAT_CODE, EqPreset, get_download_option
+from windows.core.models import (
+    DEFAULT_AUDIO_QUALITY_CODE,
+    DEFAULT_DOWNLOAD_FORMAT_CODE,
+    EqPreset,
+    get_audio_quality_option,
+    get_download_option,
+)
 
 
 DEFAULT_EQ_PRESETS: List[EqPreset] = [
@@ -52,6 +58,7 @@ class AppSettings:
     volume_percent: int = 100
     pitch_semitones: float = 0.0
     audio_only_mode: bool = True
+    audio_quality: str = DEFAULT_AUDIO_QUALITY_CODE
     auto_next_enabled: bool = True
     music_only_recommendations: bool = True
     announce_actions: bool = True
@@ -75,6 +82,7 @@ class AppSettings:
             volume_percent=volume,
             pitch_semitones=pitch,
             audio_only_mode=bool(self.audio_only_mode),
+            audio_quality=get_audio_quality_option(self.audio_quality).code,
             auto_next_enabled=bool(self.auto_next_enabled),
             music_only_recommendations=bool(self.music_only_recommendations),
             announce_actions=bool(self.announce_actions),

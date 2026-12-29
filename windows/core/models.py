@@ -85,6 +85,30 @@ def get_download_option(code: str) -> DownloadOption:
 
 
 @dataclass(frozen=True)
+class AudioQualityOption:
+    code: str
+    label: str
+    max_abr: int = 0
+
+
+AUDIO_QUALITY_OPTIONS: List[AudioQualityOption] = [
+    AudioQualityOption("auto", "Otomatis (Standar Stabil)", max_abr=0),
+    AudioQualityOption("high", "Tinggi (Kualitas Terbaik / HD)", max_abr=0),
+    AudioQualityOption("medium", "Sedang (~128 kbps - Lancar)", max_abr=145),
+    AudioQualityOption("low", "Hemat Data (~48-80 kbps)", max_abr=80),
+]
+DEFAULT_AUDIO_QUALITY_CODE = "auto"
+
+
+def get_audio_quality_option(code: str) -> AudioQualityOption:
+    cleaned = (code or "").strip().lower()
+    for opt in AUDIO_QUALITY_OPTIONS:
+        if opt.code == cleaned:
+            return opt
+    return AUDIO_QUALITY_OPTIONS[0]
+
+
+@dataclass(frozen=True)
 class MvsepModelOption:
     id: str
     category: str

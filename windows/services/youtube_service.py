@@ -15,7 +15,12 @@ import httpx
 import yt_dlp
 
 from windows.core.config import default_cache_dir
-from windows.core.models import Song, format_duration
+from windows.core.models import (
+    DEFAULT_AUDIO_QUALITY_CODE,
+    Song,
+    format_duration,
+    get_audio_quality_option,
+)
 from windows.services.cache_manager import AudioCacheManager, MAX_CACHE_BYTES
 
 logger = logging.getLogger("kiffly.youtube")
@@ -249,6 +254,7 @@ class YouTubeService:
         self.cache_dir = Path(cache_dir) if cache_dir else default_cache_dir()
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.account_service = account_service
+        self.preferred_audio_quality: str = DEFAULT_AUDIO_QUALITY_CODE
         self._stream_cache: Dict[str, ResolvedAudioStream] = {}
         self._lock = threading.RLock()
         self.cache_manager = AudioCacheManager(
@@ -469,12 +475,15 @@ class YouTubeService:
 
     @staticmethod
     def _collect_stream_candidates(
-        info: dict, audio_only: bool
+        info: dict,
+        audio_only: bool,
+        audio_quality: str = DEFAULT_AUDIO_QUALITY_CODE,
     ) -> List[Tuple[str, str, Dict[str, str], str]]:
         """Collects deduplicated (url, ext, http_headers, extra_audio_url) candidates from yt-dlp info."""
         candidates: List[Tuple[str, str, Dict[str, str], str]] = []
         seen_keys: set[Tuple[str, str]] = set()
         base_headers = dict(info.get("http_headers") or {})
+        quality = get_audio_quality_option(audio_quality).code
 
         def _add(
             cand_url: Optional[str],
@@ -516,6 +525,47 @@ class YouTubeService:
                 _add(f.get("url"), f.get("ext"), f.get("http_headers"))
             return candidates
 
+        fmts = list(info.get("formats") or [])
+        audio_fmts = [
+            f
+            for f in fmts
+            if f.get("url") and f.get("acodec") not in (None, "none")
+        ]
+
+        if quality == "low":
+            audio_fmts.sort(
+                key=lambda f: (
+                    0 if f.get("vcodec") in (None, "none") else 1,
+                    0 if str(f.get("protocol", "")).startswith("http") else 1,
+                    0 if 0 < float(f.get("abr") or f.get("tbr") or 0) <= 85 else 1,
+                    float(f.get("abr") or f.get("tbr") or 9999),
+                )
+            )
+            for f in audio_fmts:
+                _add(f.get("url"), f.get("ext"), f.get("http_headers"))
+        elif quality == "medium":
+            audio_fmts.sort(
+                key=lambda f: (
+                    0 if f.get("vcodec") in (None, "none") else 1,
+                    0 if str(f.get("protocol", "")).startswith("http") else 1,
+                    0 if 0 < float(f.get("abr") or f.get("tbr") or 0) <= 145 else 1,
+                    -(float(f.get("abr") or f.get("tbr") or 0)),
+                )
+            )
+            for f in audio_fmts:
+                _add(f.get("url"), f.get("ext"), f.get("http_headers"))
+        elif quality == "high":
+            audio_fmts.sort(
+                key=lambda f: (
+                    0 if f.get("vcodec") in (None, "none") else 1,
+                    0 if str(f.get("protocol", "")).startswith("http") else 1,
+                    -(float(f.get("abr") or f.get("tbr") or 0)),
+                    0 if f.get("ext") in ("opus", "webm", "m4a") else 1,
+                )
+            )
+            for f in audio_fmts:
+                _add(f.get("url"), f.get("ext"), f.get("http_headers"))
+
         _add(info.get("url"), info.get("ext"), info.get("http_headers"))
 
         for rf in rfs:
@@ -525,22 +575,17 @@ class YouTubeService:
         for rf in rfs:
             _add(rf.get("url"), rf.get("ext"), rf.get("http_headers"))
 
-        fmts = list(info.get("formats") or [])
-        audio_fmts = [
-            f
-            for f in fmts
-            if f.get("url") and f.get("acodec") not in (None, "none")
-        ]
-        audio_fmts.sort(
-            key=lambda f: (
-                0 if f.get("vcodec") in (None, "none") else 1,
-                0 if str(f.get("protocol", "")).startswith("http") else 1,
-                0 if f.get("ext") in ("m4a", "webm", "opus") else 1,
-                -(float(f.get("abr") or f.get("tbr") or 0)),
+        if quality == "auto":
+            audio_fmts.sort(
+                key=lambda f: (
+                    0 if f.get("vcodec") in (None, "none") else 1,
+                    0 if str(f.get("protocol", "")).startswith("http") else 1,
+                    0 if f.get("ext") in ("m4a", "webm", "opus") else 1,
+                    -(float(f.get("abr") or f.get("tbr") or 0)),
+                )
             )
-        )
-        for f in audio_fmts:
-            _add(f.get("url"), f.get("ext"), f.get("http_headers"))
+            for f in audio_fmts:
+                _add(f.get("url"), f.get("ext"), f.get("http_headers"))
 
         return candidates
 
@@ -549,10 +594,12 @@ class YouTubeService:
         video_id: str,
         audio_only: bool = True,
         force_refresh: bool = False,
+        audio_quality: Optional[str] = None,
     ) -> Optional[ResolvedAudioStream]:
         if not video_id or video_id.startswith("local_"):
             return None
-        cache_key = f"{video_id}:{1 if audio_only else 0}"
+        quality = get_audio_quality_option(audio_quality or self.preferred_audio_quality).code
+        cache_key = f"{video_id}:{1 if audio_only else 0}:{quality}"
         now = time.time()
         with self._lock:
             if force_refresh:
@@ -563,11 +610,19 @@ class YouTubeService:
                     return cached
 
         if audio_only:
+            if quality == "low":
+                audio_fmt = "bestaudio[abr<=80]/bestaudio[abr<=96]/bestaudio/best"
+            elif quality == "medium":
+                audio_fmt = "bestaudio[abr<=145]/bestaudio[ext=m4a][abr<=145]/bestaudio/best"
+            elif quality == "high":
+                audio_fmt = "bestaudio/bestaudio[ext=webm]/bestaudio[ext=m4a]/best"
+            else:
+                audio_fmt = "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best"
             attempts = [
-                (None, "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best"),
-                ({"youtube": {"player_client": ["web", "mweb"]}}, "bestaudio/best"),
-                ({"youtube": {"player_client": ["ios", "android_vr"]}}, "bestaudio/best"),
-                ({"youtube": {"player_client": ["tv"]}}, "bestaudio/best"),
+                (None, audio_fmt),
+                ({"youtube": {"player_client": ["web", "mweb"]}}, audio_fmt),
+                ({"youtube": {"player_client": ["ios", "android_vr"]}}, audio_fmt),
+                ({"youtube": {"player_client": ["tv"]}}, audio_fmt),
             ]
         else:
             video_fmt = "bestvideo[height<=720][vcodec^=avc]+bestaudio[ext=m4a]/best[ext=mp4][vcodec!=none][acodec!=none]/bestvideo[height<=720]+bestaudio/best"
@@ -592,7 +647,11 @@ class YouTubeService:
                     info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
                 if not isinstance(info, dict):
                     continue
-                for url, ext, headers, extra_audio in self._collect_stream_candidates(info, audio_only=audio_only):
+                for url, ext, headers, extra_audio in self._collect_stream_candidates(
+                    info,
+                    audio_only=audio_only,
+                    audio_quality=quality,
+                ):
                     if not self._probe_stream_url(url, headers):
                         continue
                     if extra_audio and not self._probe_stream_url(extra_audio, headers):

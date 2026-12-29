@@ -236,6 +236,7 @@ class MainFrame(wx.Frame):
         self._is_seeking = False
         self._settings_dialog: Optional[SettingsDialog] = None
         self._active_download_dlg: Optional[DownloadProgressDialog] = None
+        self._active_vocal_dlg: Optional[VocalRemoverDialog] = None
         self._dsp_slider_timer: Optional[wx.CallLater] = None
         self._is_video_fullscreen = False
         self._search_was_shown = False
@@ -1345,9 +1346,21 @@ class MainFrame(wx.Frame):
         if not target:
             self._show_status_message("Cari dan pilih lagu terlebih dahulu untuk memisahkan vokal.")
             return
+        if self._active_vocal_dlg:
+            try:
+                if self._active_vocal_dlg._is_running or self._active_vocal_dlg.song.title == target.title:
+                    self._active_vocal_dlg.Show()
+                    self._active_vocal_dlg.Raise()
+                    self._active_vocal_dlg.announce_dialog_status()
+                    return
+                self._active_vocal_dlg.close_safely()
+            except Exception:
+                pass
+            self._active_vocal_dlg = None
+
         dlg = VocalRemoverDialog(self, self.controller, target)
-        dlg.ShowModal()
-        dlg.Destroy()
+        self._active_vocal_dlg = dlg
+        dlg.Show()
 
     # --- Windows Update ---
 
@@ -1669,5 +1682,11 @@ class MainFrame(wx.Frame):
             except Exception:
                 pass
             self._active_download_dlg = None
+        if self._active_vocal_dlg:
+            try:
+                self._active_vocal_dlg.close_safely()
+            except Exception:
+                pass
+            self._active_vocal_dlg = None
         self.controller.shutdown()
         event.Skip()
