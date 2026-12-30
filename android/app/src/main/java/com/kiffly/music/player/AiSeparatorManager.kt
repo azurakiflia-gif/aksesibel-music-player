@@ -135,6 +135,7 @@ class AiSeparatorManager(
                     "$base/${stem.url.trimStart('/')}"
                 }
 
+                stemsCacheDir.mkdirs()
                 val tmp = File(stemsCacheDir, "$safeFile.part")
                 val req = Request.Builder()
                     .url(fullUrl)
